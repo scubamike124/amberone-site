@@ -1,4 +1,5 @@
 import { ensureSchema, getUserFromRequest, json, nowIso, readJson, uid, writeAudit } from "../_lib/core.js";
+import { toIsoInstant } from "../_lib/events.js";
 import { composioUserId, executeTool, isComposioConfigured, listConnectedAccounts } from "../_lib/composio.js";
 import {
   getGoogleAccessToken,
@@ -163,9 +164,20 @@ export async function onRequestPost(context) {
       continue;
     }
     const title = evt.summary || evt.title || "(untitled event)";
-    const startsAt = pickTime(evt.start) || evt.starts_at;
-    if (!startsAt) continue;
-    const endsAt = pickTime(evt.end) || evt.ends_at || null;
+    // Stored as UTC ISO instants (the SQL compares text). An all-day event arrives as a bare date ("2027-02-02"), which
+    // becomes that date's UTC midnight with all_day = 1; its end stays Google's exclusive end date, also UTC midnight.
+    // Display and recurrence treat all_day events as floating dates, not as instants in a particular zone.
+    let startsAt;
+    let endsAt = null;
+    try {
+      const rawStart = pickTime(evt.start) || evt.starts_at;
+      if (!rawStart) continue;
+      startsAt = toIsoInstant(rawStart, "start");
+      const rawEnd = pickTime(evt.end) || evt.ends_at;
+      endsAt = rawEnd && Number.isFinite(Date.parse(rawEnd)) ? new Date(Date.parse(rawEnd)).toISOString() : null;
+    } catch {
+      continue; // a start that is not a date-time cannot be placed on the calendar; skip it rather than store text that sorts wrongly
+    }
     const allDay = Boolean(evt.start?.date && !evt.start?.dateTime);
 
     const existing = await db

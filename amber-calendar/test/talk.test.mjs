@@ -77,8 +77,8 @@ test("conversational reschedule and delete go through the same ownership rules a
   const upd = await talk.runTool("update_calendar_event", { id, starts_at: moved }, { db, user: { id: a.id } });
   assert.equal(upd.data.starts_at, moved);
   await assert.rejects(() => talk.runTool("update_calendar_event", { id, title: "stolen" }, { db, user: { id: b.id } }), /Event not found/);
-  await assert.rejects(() => talk.runTool("delete_calendar_event", { id }, { db, user: { id: b.id } }), /Event not found/);
-  const del = await talk.runTool("delete_calendar_event", { id }, { db, user: { id: a.id } });
+  await assert.rejects(() => talk.runTool("delete_calendar_event", { id, confirm: true }, { db, user: { id: b.id } }), /Event not found/);
+  const del = await talk.runTool("delete_calendar_event", { id, confirm: true }, { db, user: { id: a.id } });
   assert.equal(del.data.deleted, true);
   assert.equal(db.rows("SELECT * FROM calendar_events").length, 0);
 });

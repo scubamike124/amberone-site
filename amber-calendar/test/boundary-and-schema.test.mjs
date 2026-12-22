@@ -25,7 +25,7 @@ test("every statement applies cleanly to an empty database, twice (idempotent)",
   const db = await newDb();
   for (const s of SCHEMA_STATEMENTS) await db.prepare(s).run();
   const tables = db.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => r.name).sort();
-  assert.deepEqual(tables, ["audit_logs", "calendar_events", "connected_accounts", "migration_log", "notifications", "password_resets", "reminders", "sessions", "team_members", "teams", "users"]);
+  assert.deepEqual(tables, ["audit_logs", "calendar_events", "connected_accounts", "migration_log", "notifications", "oauth_states", "password_resets", "reminder_attempts", "reminders", "sessions", "talk_usage", "team_members", "teams", "users"]);
 });
 
 test("column parity: every AmberOne calendar, reminder, team and connection column exists here", { skip: !existsSync(path.join(root, "../functions/_lib/core.js")) }, async () => {

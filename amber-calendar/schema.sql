@@ -131,6 +131,30 @@ CREATE TABLE IF NOT EXISTS migration_log (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  toolkit TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reminder_attempts (
+  reminder_id TEXT PRIMARY KEY REFERENCES reminders(id) ON DELETE CASCADE,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  notification_id TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS talk_usage (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  requests INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_oauth_states_user ON oauth_states(user_id);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);

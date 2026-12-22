@@ -10,9 +10,21 @@
  * Uses the existing OPENAI_API_KEY configuration; no key means a clear "not configured" reply, never a fake one.
  */
 import { ensureSchema, getUserFromRequest, json, nowIso, readJson, uid, writeAudit } from "../_lib/core.js";
-import { HttpError, createEvent, deleteEvent, listEvents, updateEvent } from "../_lib/events.js";
+import { HttpError, createEvent, deleteEvent, listEvents, loadEvent, toIsoInstant, updateEvent } from "../_lib/events.js";
 
 const MAX_ROUNDS = 4;
+/** Requests per customer per UTC day (each can call the model up to MAX_ROUNDS times). Per customer, so one cannot starve another. */
+export const TALK_DAILY_LIMIT = 50;
+
+/** Counts one request against the customer's daily cap; false when the cap is already used up. */
+async function takeDailyAllowance(db, userId) {
+  const day = nowIso().slice(0, 10);
+  const res = await db
+    .prepare("INSERT INTO talk_usage (user_id, day, requests) VALUES (?, ?, 1) ON CONFLICT(user_id, day) DO UPDATE SET requests = requests + 1 WHERE requests < ?")
+    .bind(userId, day, TALK_DAILY_LIMIT)
+    .run();
+  return res?.meta?.changes === 1;
+}
 
 export const TOOLS = [
   {
@@ -80,8 +92,12 @@ export const TOOLS = [
     type: "function",
     function: {
       name: "delete_calendar_event",
-      description: "Delete one of the user's own events (and every future occurrence if it repeats). Only after the user clearly asked.",
-      parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      description: "Delete one of the user's own events (and every future occurrence if it repeats). Only after the user clearly asked, and pass confirm: true only once the user has explicitly confirmed this exact deletion; without it nothing is deleted.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string" }, confirm: { type: "boolean", description: "Must be true, and only after the user explicitly confirmed deleting this event." } },
+        required: ["id"],
+      },
     },
   },
   {
@@ -132,6 +148,13 @@ export async function runTool(name, args, { db, user }) {
       return { data: compactEvent(event), summary: `Updated "${event.title}".` };
     }
     case "delete_calendar_event": {
+      if (args.confirm !== true) {
+        const target = await loadEvent(db, String(args.id || ""));
+        return {
+          data: { confirmation_needed: true, id: String(args.id || ""), title: target && target.user_id === user.id ? target.title : null },
+          summary: "Confirmation needed before deleting. Ask the user to confirm, then call again with confirm: true.",
+        };
+      }
       await deleteEvent(db, user, String(args.id || ""), { via: "talk" });
       return { data: { deleted: true }, summary: "Deleted the event." };
     }
@@ -146,10 +169,10 @@ export async function runTool(name, args, { db, user }) {
           `INSERT INTO reminders (id, user_id, title, body, due_at, status, channel, notify_email, calendar_event_id, sent_at, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, 'pending', 'app', NULL, NULL, NULL, ?, ?)`,
         )
-        .bind(id, user.id, String(args.title).slice(0, 200), args.body || null, String(args.due_at), ts, ts)
+        .bind(id, user.id, String(args.title).slice(0, 200), args.body || null, toIsoInstant(args.due_at, "due_at"), ts, ts)
         .run();
       await writeAudit(db, { userId: user.id, action: "reminder.create", resourceType: "reminder", resourceId: id, meta: { via: "talk" } });
-      return { data: { id, title: args.title, due_at: args.due_at }, summary: `Set a reminder for "${args.title}".` };
+      return { data: { id, title: args.title, due_at: toIsoInstant(args.due_at, "due_at") }, summary: `Set a reminder for "${args.title}".` };
     }
     case "list_reminders": {
       let query = "SELECT id, title, due_at, status FROM reminders WHERE user_id = ?";
@@ -193,6 +216,10 @@ export async function onRequestPost(context) {
     return json({ reply: "Conversational scheduling is not switched on for this site yet. You can still add events with the form.", source: "not_configured", toolsUsed: [] });
   }
 
+  if (!(await takeDailyAllowance(db, user.id))) {
+    return json({ error: `Daily limit of ${TALK_DAILY_LIMIT} assistant requests reached. It resets at midnight UTC; the calendar form still works.`, source: "rate_limited", toolsUsed: [] }, 429);
+  }
+
   const tz = typeof body.timezone === "string" ? body.timezone.slice(0, 64) : "UTC";
   const history = (Array.isArray(body.history) ? body.history : [])
     .slice(-10)
@@ -201,7 +228,7 @@ export async function onRequestPost(context) {
   const system =
     `You are Amber, the scheduling assistant inside Amber Calendar, a personal and family calendar. Right now it is ${nowIso()} and the user's timezone is ${tz}. ` +
     "Use the tools to create, list, move and delete events and to set reminders; never claim something was scheduled unless a tool succeeded. " +
-    "Ask one short question when the date, time or which event is ambiguous. Confirm destructive deletes in words before calling delete_calendar_event unless the user already asked clearly.";
+    "Ask one short question when the date, time or which event is ambiguous. Deleting is destructive: name the event and ask the user to confirm in words, and call delete_calendar_event with confirm: true only after they explicitly say yes.";
   const messages = [{ role: "system", content: system }, ...history, { role: "user", content: message }];
   const toolsUsed = [];
   let reply = null;

@@ -184,7 +184,9 @@ export async function onRequest(context) {
 
   if (method === "DELETE") {
     const id = url.searchParams.get("id");
-    await db.prepare("DELETE FROM teams WHERE id = ? AND owner_user_id = ?").bind(id, user.id).run();
+    const removed = await db.prepare("DELETE FROM teams WHERE id = ? AND owner_user_id = ?").bind(id, user.id).run();
+    // Not the owner (or no such family): report it, and leave no audit row claiming a deletion that did not happen.
+    if (removed?.meta?.changes !== 1) return json({ error: "Not found" }, 404);
     await writeAudit(db, { userId: user.id, action: "team.delete", resourceType: "team", resourceId: id });
     return json({ deleted: true });
   }

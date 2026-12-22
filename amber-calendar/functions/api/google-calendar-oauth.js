@@ -10,6 +10,8 @@ import {
 } from "../_lib/google-calendar.js";
 
 const TOOLKIT = "googlecalendar";
+/** How long a started Google sign-in may take to come back. */
+const OAUTH_STATE_TTL_MS = 10 * 60_000;
 
 function htmlRedirect(location) {
   return new Response(null, {
@@ -55,26 +57,24 @@ export async function onRequestGet(context) {
     }
     const nonce = uid("gcal");
     const ts = nowIso();
+    // The pending state lives in its own table with a short TTL. It never touches an existing connection: AmberOne
+    // overwrote the live link's metadata here, so a stray GET to this URL silently disconnected an ACTIVE Google link.
+    await db.prepare("DELETE FROM oauth_states WHERE user_id = ? AND (toolkit = ? OR expires_at <= ?)").bind(user.id, TOOLKIT, ts).run();
+    await db
+      .prepare("INSERT INTO oauth_states (state, user_id, toolkit, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(nonce, user.id, TOOLKIT, new Date(Date.now() + OAUTH_STATE_TTL_MS).toISOString(), ts)
+      .run();
     const existing = await db
-      .prepare(
-        "SELECT id FROM connected_accounts WHERE user_id = ? AND toolkit = ? ORDER BY updated_at DESC LIMIT 1",
-      )
+      .prepare("SELECT id FROM connected_accounts WHERE user_id = ? AND toolkit = ? ORDER BY updated_at DESC LIMIT 1")
       .bind(user.id, TOOLKIT)
       .first();
-    if (existing) {
-      await db
-        .prepare(
-          "UPDATE connected_accounts SET status = 'pending', metadata_json = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(JSON.stringify({ oauthState: nonce }), ts, existing.id)
-        .run();
-    } else {
+    if (!existing) {
       await db
         .prepare(
           `INSERT INTO connected_accounts (id, user_id, provider, toolkit, status, composio_connected_account_id, auth_config_id, metadata_json, created_at, updated_at)
-           VALUES (?, ?, 'google', ?, 'pending', NULL, NULL, ?, ?, ?)`,
+           VALUES (?, ?, 'google', ?, 'pending', NULL, NULL, NULL, ?, ?)`,
         )
-        .bind(uid("conn"), user.id, TOOLKIT, JSON.stringify({ oauthState: nonce }), ts, ts)
+        .bind(uid("conn"), user.id, TOOLKIT, ts, ts)
         .run();
     }
     return htmlRedirect(
@@ -95,12 +95,8 @@ export async function onRequestGet(context) {
   const user = await getUserFromRequest(db, context.request);
   if (!user) return htmlRedirect(`${origin}/login?next=/app`);
   const pending = await db
-    .prepare(
-      `SELECT id, user_id, metadata_json FROM connected_accounts
-       WHERE toolkit = ? AND status = 'pending' AND json_extract(metadata_json, '$.oauthState') = ?
-       ORDER BY updated_at DESC LIMIT 1`,
-    )
-    .bind(TOOLKIT, state)
+    .prepare("SELECT state, user_id FROM oauth_states WHERE state = ? AND toolkit = ? AND expires_at > ?")
+    .bind(state, TOOLKIT, nowIso())
     .first();
   if (!pending || pending.user_id !== user.id) {
     return htmlRedirect(`${origin}/app?view=connections&connected=${TOOLKIT}&error=unknown_state`);
@@ -108,6 +104,9 @@ export async function onRequestGet(context) {
   if (!isTokenEncryptionConfigured(env)) {
     return htmlRedirect(`${origin}/app?view=connections&connected=${TOOLKIT}&error=token_encryption_not_configured`);
   }
+
+  // A state is single-use.
+  await db.prepare("DELETE FROM oauth_states WHERE state = ?").bind(state).run();
 
   try {
     const tokens = await exchangeGoogleCode(env, { code, redirectUri });
@@ -120,10 +119,25 @@ export async function onRequestGet(context) {
       google_email: email,
       native: true,
     });
-    await db
-      .prepare("UPDATE connected_accounts SET status = 'ACTIVE', metadata_json = ?, updated_at = ? WHERE id = ?")
-      .bind(JSON.stringify(meta), nowIso(), pending.id)
-      .run();
+    const ts = nowIso();
+    const connection = await db
+      .prepare("SELECT id FROM connected_accounts WHERE user_id = ? AND toolkit = ? ORDER BY updated_at DESC LIMIT 1")
+      .bind(user.id, TOOLKIT)
+      .first();
+    if (connection) {
+      await db
+        .prepare("UPDATE connected_accounts SET status = 'ACTIVE', metadata_json = ?, updated_at = ? WHERE id = ?")
+        .bind(JSON.stringify(meta), ts, connection.id)
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO connected_accounts (id, user_id, provider, toolkit, status, composio_connected_account_id, auth_config_id, metadata_json, created_at, updated_at)
+           VALUES (?, ?, 'google', ?, 'ACTIVE', NULL, NULL, ?, ?, ?)`,
+        )
+        .bind(uid("conn"), user.id, TOOLKIT, JSON.stringify(meta), ts, ts)
+        .run();
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : "token_exchange_failed";
     return htmlRedirect(

@@ -1,5 +1,8 @@
 import { ensureSchema, getUserFromRequest, json, nowIso, readJson, uid, writeAudit } from "../_lib/core.js";
-import { syncEventReminder } from "../_lib/events.js";
+import { HttpError, eventVisibleToUser, loadEvent, syncEventReminder, toIsoInstant } from "../_lib/events.js";
+
+/** A reminder whose delivery keeps failing is tried this many times in total, then stops. */
+export const MAX_DELIVERY_ATTEMPTS = 3;
 
 async function sendResend({ apiKey, from, to, subject, html }) {
   try {
@@ -21,35 +24,83 @@ const escapeHtml = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 /**
- * Sends one due reminder: in-app notification, email when Resend is configured and the reminder has an address,
- * then marks it sent. For a reminder tied to a repeating event it also schedules the next occurrence's reminder
- * (AmberOne reminded once, for the first occurrence only).
+ * Delivers one due reminder exactly once, even when several dispatch runs overlap (cron plus a request handler, or two
+ * cron ticks). It CLAIMS the reminder first (`pending` -> `sent`, only if still pending, one changed row) and sends only
+ * when it won the claim. If delivery then fails it is put back to `pending` for another try, at most
+ * MAX_DELIVERY_ATTEMPTS in total; the in-app notice is created once and never repeated by a retry.
+ * For a reminder tied to a repeating event it then schedules the next occurrence's reminder (AmberOne reminded once,
+ * for the first occurrence only), but only from an event the reminder's own customer owns.
+ * Returns null when another run had already claimed the reminder.
  */
 async function dispatchOne(db, env, reminder, now) {
-  const notificationId = uid("notif");
-  await db
-    .prepare("INSERT INTO notifications (id, user_id, kind, title, body, href, read_at, created_at) VALUES (?, ?, 'reminder', ?, ?, ?, NULL, ?)")
-    .bind(notificationId, reminder.user_id, reminder.title, reminder.body || null, "/app?view=reminders", now)
+  const claim = await db
+    .prepare("UPDATE reminders SET status = 'sent', sent_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
+    .bind(now, now, reminder.id)
     .run();
+  if (claim?.meta?.changes !== 1) return null;
 
+  const attemptRow = await db.prepare("SELECT attempts, notification_id FROM reminder_attempts WHERE reminder_id = ?").bind(reminder.id).first();
+  const priorAttempts = Number(attemptRow?.attempts || 0);
+  let notificationId = attemptRow?.notification_id || null;
   let emailed = false;
-  if (env.RESEND_API_KEY && env.EMAIL_FROM && reminder.notify_email) {
-    const result = await sendResend({
-      apiKey: env.RESEND_API_KEY,
-      from: env.EMAIL_FROM,
-      to: reminder.notify_email,
-      subject: `Reminder: ${reminder.title}`,
-      html: `<p>${escapeHtml(reminder.title)}</p>${reminder.body ? `<p>${escapeHtml(reminder.body)}</p>` : ""}<p>Due: ${escapeHtml(reminder.due_at)}</p>`,
-    });
-    emailed = result.ok;
+  let failure = null;
+  try {
+    if (!notificationId) {
+      const newId = uid("notif");
+      await db
+        .prepare("INSERT INTO notifications (id, user_id, kind, title, body, href, read_at, created_at) VALUES (?, ?, 'reminder', ?, ?, ?, NULL, ?)")
+        .bind(newId, reminder.user_id, reminder.title, reminder.body || null, "/app?view=reminders", now)
+        .run();
+      notificationId = newId;
+      await db
+        .prepare(
+          "INSERT INTO reminder_attempts (reminder_id, attempts, notification_id, updated_at) VALUES (?, 0, ?, ?) ON CONFLICT(reminder_id) DO UPDATE SET notification_id = excluded.notification_id, updated_at = excluded.updated_at",
+        )
+        .bind(reminder.id, notificationId, now)
+        .run();
+    }
+    if (env.RESEND_API_KEY && env.EMAIL_FROM && reminder.notify_email) {
+      const result = await sendResend({
+        apiKey: env.RESEND_API_KEY,
+        from: env.EMAIL_FROM,
+        to: reminder.notify_email,
+        subject: `Reminder: ${reminder.title}`,
+        html: `<p>${escapeHtml(reminder.title)}</p>${reminder.body ? `<p>${escapeHtml(reminder.body)}</p>` : ""}<p>Due: ${escapeHtml(reminder.due_at)}</p>`,
+      });
+      emailed = result.ok;
+      if (!result.ok) failure = `email failed (${result.status || result.error || "no response"})`;
+    }
+  } catch (err) {
+    failure = err instanceof Error ? err.message : String(err);
   }
 
-  await db.prepare("UPDATE reminders SET status = 'sent', sent_at = ?, updated_at = ? WHERE id = ?").bind(now, now, reminder.id).run();
+  if (failure) {
+    const attempts = priorAttempts + 1;
+    await db
+      .prepare(
+        "INSERT INTO reminder_attempts (reminder_id, attempts, notification_id, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(reminder_id) DO UPDATE SET attempts = excluded.attempts, notification_id = COALESCE(excluded.notification_id, reminder_attempts.notification_id), updated_at = excluded.updated_at",
+      )
+      .bind(reminder.id, attempts, notificationId, now)
+      .run();
+    if (attempts < MAX_DELIVERY_ATTEMPTS) {
+      await db.prepare("UPDATE reminders SET status = 'pending', sent_at = NULL, updated_at = ? WHERE id = ? AND status = 'sent'").bind(now, reminder.id).run();
+      await writeAudit(db, { userId: reminder.user_id, action: "reminder.dispatch_retry", resourceType: "reminder", resourceId: reminder.id, meta: { attempts, failure } });
+      return null;
+    }
+    // Out of attempts. If the in-app notice went out the reminder stays "sent" (only the email failed); if nothing was
+    // delivered at all it is cancelled so it is not shown as delivered.
+    if (!notificationId) await db.prepare("UPDATE reminders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, reminder.id).run();
+    await writeAudit(db, { userId: reminder.user_id, action: "reminder.dispatch_failed", resourceType: "reminder", resourceId: reminder.id, meta: { attempts, failure, notificationId } });
+    return notificationId ? { id: reminder.id, title: reminder.title, emailed: false } : null;
+  }
+
   await writeAudit(db, { userId: reminder.user_id, action: "reminder.dispatch", resourceType: "reminder", resourceId: reminder.id, meta: { emailed, notificationId } });
 
   if (reminder.calendar_event_id) {
-    const event = await db.prepare("SELECT * FROM calendar_events WHERE id = ?").bind(reminder.calendar_event_id).first();
-    if (event?.recurrence && event.remind_minutes !== null && event.remind_minutes !== undefined) {
+    const event = await loadEvent(db, reminder.calendar_event_id);
+    // Only the customer's own event feeds the repeat path: a reminder row that points at someone else's event must never
+    // copy that event's title, notes or location into this customer's reminders.
+    if (event && event.user_id === reminder.user_id && event.recurrence && event.remind_minutes !== null && event.remind_minutes !== undefined) {
       // Next occurrence strictly after the one just reminded, and after "now + lead time" so occurrences missed during
       // an outage are skipped instead of firing one catch-up reminder each.
       const leadMs = event.remind_minutes * 60_000;
@@ -74,7 +125,8 @@ export async function dispatchDueReminders(db, env, user = null, { limit = 25 } 
     const due = await (user ? db.prepare(sql).bind(user.id, now, limit) : db.prepare(sql).bind(now, limit)).all();
     for (const reminder of due.results || []) {
       try {
-        dispatched.push(await dispatchOne(db, env, reminder, now));
+        const result = await dispatchOne(db, env, reminder, now);
+        if (result) dispatched.push(result);
       } catch (err) {
         console.error("reminder dispatch failed", reminder.id, err);
       }
@@ -123,6 +175,19 @@ export async function onRequestPost(context) {
   const dueAt = body.due_at || body.dueAt;
   if (!title || !dueAt) return json({ error: "title and due_at are required" }, 400);
   const channel = body.channel === "email" ? "email" : "app";
+  let dueIso;
+  try {
+    dueIso = toIsoInstant(dueAt, "due_at");
+  } catch (err) {
+    if (err instanceof HttpError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+  // A reminder may only point at an event this customer can see (their own, or a family event shared with them).
+  const calendarEventId = body.calendar_event_id || body.calendarEventId || null;
+  if (calendarEventId) {
+    const linked = await loadEvent(db, String(calendarEventId));
+    if (!(await eventVisibleToUser(db, user, linked))) return json({ error: "Event not found" }, 404);
+  }
 
   const id = uid("rem");
   const ts = nowIso();
@@ -136,10 +201,10 @@ export async function onRequestPost(context) {
       user.id,
       title.slice(0, 200),
       body.body || null,
-      String(dueAt),
+      dueIso,
       channel,
       channel === "email" ? body.notify_email || user.email : null,
-      body.calendar_event_id || body.calendarEventId || null,
+      calendarEventId ? String(calendarEventId) : null,
       ts,
       ts,
     )
@@ -178,7 +243,13 @@ export async function onRequestPatch(context) {
   const ts = nowIso();
   const title = body.title !== undefined ? String(body.title).slice(0, 200) : existing.title;
   const reminderBody = body.body !== undefined ? body.body : existing.body;
-  const dueAt = body.due_at || body.dueAt || existing.due_at;
+  let dueAt;
+  try {
+    dueAt = toIsoInstant(body.due_at || body.dueAt || existing.due_at, "due_at");
+  } catch (err) {
+    if (err instanceof HttpError) return json({ error: err.message }, err.status);
+    throw err;
+  }
   const sentAt = status === "pending" ? null : existing.sent_at;
 
   await db
