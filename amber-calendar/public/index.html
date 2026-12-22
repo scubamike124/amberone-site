@@ -3,31 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Amber Calendar</title>
+  <title>Veltplan — Day Planner</title>
+  <meta name="description" content="Veltplan — Day Planner: a personal and family calendar with reminders, Google Calendar sync and an assistant that schedules in plain words." />
+  <meta property="og:site_name" content="Veltplan" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Veltplan — Day Planner" />
+  <meta property="og:description" content="A personal and family calendar with reminders, Google Calendar sync and an assistant that schedules in plain words." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/styles.css" />
   <link rel="stylesheet" href="/assets/calendar.css" />
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/assets/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/assets/favicon-16.png" sizes="16x16" type="image/png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-title" content="Veltplan" />
+  <meta name="application-name" content="Veltplan" />
+  <meta name="theme-color" content="#2f7f86" />
+  <link rel="manifest" href="/manifest.webmanifest" />
 </head>
 <body>
   <nav class="nav" aria-label="Primary">
-    <a class="nav-brand" href="/">Amber<span> Calendar</span></a>
+    <a class="nav-brand" href="/"><img class="brand-mark" src="/assets/icon.svg" alt="" width="26" height="26" />Veltplan<span> Day Planner</span></a>
     <div class="nav-links"><a href="/login">Sign in</a><a href="/signup">Create account</a></div>
   </nav>
   <main class="wrap" style="padding-top:3rem;padding-bottom:3rem">
     <h1 style="font-size:clamp(2rem,5vw,3.2rem);margin:0 0 0.75rem">One calendar for you and your family.</h1>
-    <p class="lede" style="max-width:40rem">Plan your own days, share what matters with the people you live with, get reminded without having to remember to look, and tell Amber what to schedule in plain words.</p>
+    <p class="lede" style="max-width:40rem">Plan your own days, share what matters with the people you live with, get reminded without having to remember to look, and tell Veltplan Assistant what to schedule in plain words.</p>
     <p style="margin:1.5rem 0 2.5rem"><a class="btn btn-primary" href="/signup">Create your calendar</a> <a class="btn btn-ghost" href="/login">Sign in</a></p>
     <div class="grid" style="display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">
       <div class="panel"><h2>Repeating events</h2><p class="lede">Daily, weekly, monthly or yearly, with an optional end date, correct across daylight-saving changes.</p></div>
       <div class="panel"><h2>Family sharing</h2><p class="lede">Invite family members by email. Share an event with the family or keep it private.</p></div>
       <div class="panel"><h2>Reminders that arrive</h2><p class="lede">In-app and email reminders are delivered on time, whether or not you have the app open.</p></div>
       <div class="panel"><h2>Google Calendar</h2><p class="lede">Connect Google Calendar to bring your existing schedule in. You can disconnect at any time.</p></div>
-      <div class="panel"><h2>Talk to Amber</h2><p class="lede">“Dentist next Tuesday at 3, remind me an hour before.” Amber books it and tells you what she did.</p></div>
+      <div class="panel"><h2>Ask Veltplan</h2><p class="lede">“Dentist next Tuesday at 3, remind me an hour before.” Veltplan Assistant books it and tells you what it did.</p></div>
     </div>
-    <p class="lede" style="margin-top:2.5rem;font-size:0.85rem">Amber Calendar is its own product with its own account. It is not part of AmberOne.</p>
+    <p class="lede" style="margin-top:2.5rem;font-size:0.85rem">Veltplan is its own product with its own account. It is not part of AmberOne.</p>
   </main>
   <script src="/assets/app.js"></script>
 </body>

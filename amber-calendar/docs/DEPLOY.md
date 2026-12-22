@@ -1,4 +1,4 @@
-# Deploying Amber Calendar
+# Deploying Veltplan — Day Planner (repo name: amber-calendar)
 
 Everything here runs unattended once an authorized Cloudflare API token exists. The offline checks (`npm run preflight`,
 `npm test`) pass without one. Nothing in this file has been run against a live Cloudflare account yet; each step says what
@@ -18,7 +18,7 @@ Secrets (names only; values never appear in this repository):
 | --- | --- | --- |
 | `TOKEN_ENCRYPTION_KEY` | **yes** | AES-GCM key material for Google tokens (min 16 chars). Generated at deploy. Losing it makes stored Google links unreadable (customers reconnect) |
 | `CRON_SECRET_HASH` | **yes** | SHA-256 hex of the cron secret; `/api/cron/reminders` refuses every call without it |
-| `OPENAI_API_KEY` | optional | Talk to Amber. Absent: that feature says it is off |
+| `OPENAI_API_KEY` | optional | Veltplan Assistant ("Ask Veltplan"). Absent: that feature says it is off |
 | `RESEND_API_KEY`, `EMAIL_FROM` | optional | Password-reset and reminder email. Absent: no email is sent |
 | `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` | optional | Native Google Calendar connect (needs the Google steps below) |
 | `COMPOSIO_API_KEY`, `COMPOSIO_GOOGLE_CALENDAR_AUTH_CONFIG_ID` | optional | Google Calendar through Composio's managed OAuth app |
@@ -128,7 +128,7 @@ curl -sS -X POST ".../zones/$ZONE_ID/dns_records" -H "Authorization: Bearer $CLO
 
 The native connect uses the scope `https://www.googleapis.com/auth/calendar` plus `userinfo.email` (a Google *sensitive* scope).
 1. In Google Cloud Console, on the existing OAuth client, add the authorized redirect URI **exactly** `https://<site-host>/api/google-calendar-oauth` (Google offers no API for editing a standard web OAuth client).
-2. On the OAuth consent screen set the app name to **Amber Calendar**, with the new domain as an authorized domain, the privacy policy URL on that domain, and a support email.
+2. On the OAuth consent screen set the app name to **Veltplan — Day Planner**, with the new domain as an authorized domain, the privacy policy URL on that domain, and a support email.
 3. Until Google **verifies** the consent screen, only listed test users (up to 100) can connect natively. Public use needs Google's verification (days to weeks, the calendar scope can require a demo video).
 The interim path needing no new Google review is the Composio managed app (`COMPOSIO_API_KEY` + auth config id): customers connect through it; nothing else changes.
 

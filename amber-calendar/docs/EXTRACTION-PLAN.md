@@ -1,5 +1,7 @@
 # Amber Calendar: extraction plan, parity matrix and migration
 
+> Historical document, written when the product was called Amber Calendar. The product is now **Veltplan — Day Planner**; see [RENAME.md](RENAME.md). Names below are left as written.
+
 Amber Calendar is a **separate personal and family calendar product** (website, installable web app, API) extracted from
 the calendar that already works inside AmberOne. It is not a calendar added to AmberOne. This file records what the current
 AmberOne implementation actually is (verified from source), what was extracted, what was added, what is still open and

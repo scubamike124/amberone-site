@@ -76,7 +76,7 @@ test("boundary: product pages never present themselves as AmberOne", () => {
   for (const file of sources.filter((f) => f.endsWith(".html"))) {
     const text = readFileSync(file, "utf8");
     assert.ok(!/AmberOne/.test(text.replace(/not part of AmberOne|separate from any AmberOne account/g, "")), `${path.relative(root, file)} mentions AmberOne outside the separation notices`);
-    assert.match(text, /Amber(<span>)? Calendar|Amber Calendar/);
+    assert.match(text, /Veltplan(<span> Day Planner<\/span>| — Day Planner)/);
   }
 });
 

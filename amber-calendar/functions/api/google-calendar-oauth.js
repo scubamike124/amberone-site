@@ -30,7 +30,7 @@ export async function onRequestGet(context) {
     return json(
       {
         error:
-          "Google Calendar OAuth is not configured on this site yet. Client ID and secret must be provided to this site through Amber Vault.",
+          "Google Calendar connection is not configured on this site yet.",
       },
       503,
     );

@@ -121,7 +121,7 @@ export async function onRequest(context) {
       const team = await db.prepare("SELECT name FROM teams WHERE id = ?").bind(body.team_id).first();
       await notifyEmailUser(db, email, {
         kind: "invite",
-        title: `Family invite: ${team?.name || "Amber Calendar"}`,
+        title: `Family invite: ${team?.name || "Veltplan"}`,
         body: `${user.name || user.email} invited you to join as ${role}.`,
         href: "/app?view=family",
       });

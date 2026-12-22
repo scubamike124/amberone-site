@@ -1,4 +1,6 @@
-# Amber Calendar
+# Veltplan — Day Planner
+
+> Renamed from **Amber Calendar** (2026-12-22). The customer-facing name is now *Veltplan — Day Planner* (short: *Veltplan*). Internal identifiers (directory, package, Pages/D1/Worker names, `ac_session`, the `amber-calendar:<id>` Composio namespace, `/api/*` paths, env var names) are deliberately unchanged so no account, session, connection or data is lost: see [docs/RENAME.md](docs/RENAME.md). The logo is a **placeholder** awaiting owner approval and trademark clearance.
 
 A standalone personal and family calendar (website + installable web app + API), extracted from the calendar that already
 runs inside AmberOne. Read [docs/EXTRACTION-PLAN.md](docs/EXTRACTION-PLAN.md) first: it holds the verified inventory of what
@@ -8,7 +10,7 @@ existed, the parity matrix, the migration procedure and the open blockers.
 
 - `functions/api/` Cloudflare Pages Functions: `calendar`, `reminders`, `teams` (family), `calendar-sync`, `google-calendar-oauth`, `connected-services`, `talk` (conversational scheduling), `notifications`, `auth/*`, `cron/reminders`, `health`.
 - `functions/_lib/` shared logic: `events.js` (event rules), `recurrence.js`, `secretbox.js` (token encryption), `core.js` (auth, sessions, audit), `schema.js` (single source of truth for `schema.sql`), Google and Composio clients.
-- `public/` the site and web app. `cron-worker/` the once-a-minute reminder trigger. `scripts/` schema generator and the AmberOne to Amber Calendar migration.
+- `public/` the site and web app. `cron-worker/` the once-a-minute reminder trigger. `scripts/` schema generator and the AmberOne to Veltplan migration.
 
 ## Run the tests (no network, no credentials)
 
@@ -26,7 +28,7 @@ npx wrangler pages dev public --d1=DB=amber-calendar --local --binding TOKEN_ENC
 ## Deploy
 
 [docs/DEPLOY.md](docs/DEPLOY.md) is the exact unattended procedure for an authorized Cloudflare token. Offline checks: `npm run preflight`
-(bundle, schema, indexes, headers/CSP, cron, secrets), `npm run rehearse` (AmberOne to Amber Calendar migration against a real local D1),
+(bundle, schema, indexes, headers/CSP, cron, secrets), `npm run rehearse` (AmberOne to Veltplan migration against a real local D1),
 and after deploying `node scripts/smoke-live.mjs <base-url>`. After editing an inline `<script>` in `public/*.html` run `npm run csp`
 (the Content-Security-Policy in `public/_headers` pins each inline script by hash).
 

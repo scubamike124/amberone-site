@@ -1,4 +1,4 @@
-/* Amber Calendar client helpers. Adapted from amberone-site assets/app.js @ c222800 (api, banners, auth guard, logout);
+/* Veltplan client helpers. Adapted from amberone-site assets/app.js @ c222800 (api, banners, auth guard, logout);
    checkout, beta banner and the sales chat widget are not part of this product. */
 window.AmberCalendar = {
   async api(path, options = {}) {

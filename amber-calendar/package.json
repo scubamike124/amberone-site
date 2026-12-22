@@ -2,7 +2,7 @@
   "name": "amber-calendar",
   "version": "0.1.0",
   "private": true,
-  "description": "Amber Calendar: a standalone personal and family calendar, extracted from AmberOne.",
+  "description": "Veltplan — Day Planner (formerly Amber Calendar): a standalone personal and family calendar, extracted from AmberOne.",
   "type": "module",
   "scripts": {
     "schema": "node scripts/gen-schema.mjs",

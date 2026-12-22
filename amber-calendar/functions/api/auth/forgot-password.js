@@ -143,7 +143,7 @@ export async function onRequestPost(context) {
 
     const resetUrl = `${origin.protocol}//${origin.host}/reset-password?token=${encodeURIComponent(token)}`;
 
-    const html = `<p>Hi${user.name ? ` ${escapeHtml(user.name)}` : ""},</p><p>Reset your Amber Calendar password:</p><p><a href="${escapeHtml(resetUrl)}">${escapeHtml(resetUrl)}</a></p><p>This link expires in 1 hour.</p>`;
+    const html = `<p>Hi${user.name ? ` ${escapeHtml(user.name)}` : ""},</p><p>Reset your Veltplan password:</p><p><a href="${escapeHtml(resetUrl)}">${escapeHtml(resetUrl)}</a></p><p>This link expires in 1 hour.</p>`;
 
 
 
@@ -153,7 +153,7 @@ export async function onRequestPost(context) {
 
     if (resendKey) {
 
-      const primaryFrom = context.env.EMAIL_FROM || "Amber Calendar <onboarding@resend.dev>";
+      const primaryFrom = context.env.EMAIL_FROM || "Veltplan <onboarding@resend.dev>";
 
       let result = await sendResend({
 
@@ -163,7 +163,7 @@ export async function onRequestPost(context) {
 
         to: user.email,
 
-        subject: "Reset your Amber Calendar password",
+        subject: "Reset your Veltplan password",
 
         html,
 
@@ -175,11 +175,11 @@ export async function onRequestPost(context) {
 
           apiKey: resendKey,
 
-          from: "Amber Calendar <onboarding@resend.dev>",
+          from: "Veltplan <onboarding@resend.dev>",
 
           to: user.email,
 
-          subject: "Reset your Amber Calendar password",
+          subject: "Reset your Veltplan password",
 
           html,
 

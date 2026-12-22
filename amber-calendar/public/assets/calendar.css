@@ -1,4 +1,4 @@
-/* Amber Calendar identity: a calm teal accent over the shared Amber base styles (styles.css). */
+/* Veltplan identity: a calm teal accent over the shared base styles (styles.css). */
 :root {
   --amber: #2f7f86;
   --amber-deep: #216068;
@@ -31,3 +31,5 @@ body {
 @media (min-width: 900px) { .cal-split { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); } }
 @media (max-width: 600px) { .cal-day { min-height: 3.6rem; } .cal-chip { font-size: 0; height: 6px; padding: 0; margin-top: 3px; } }
 .talk-dock { position: fixed; right: 1rem; bottom: 1rem; z-index: 30; }
+.nav-brand { display: inline-flex; align-items: center; gap: 0.5rem; }
+.brand-mark { border-radius: 6px; display: block; }

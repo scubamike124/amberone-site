@@ -3,19 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Calendar · Amber Calendar</title>
+  <title>Calendar · Veltplan — Day Planner</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/styles.css" />
   <link rel="stylesheet" href="/assets/calendar.css" />
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#2f7f86" />
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/assets/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/assets/favicon-16.png" sizes="16x16" type="image/png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-title" content="Veltplan" />
+  <meta name="application-name" content="Veltplan" />
+  <meta name="theme-color" content="#2f7f86" />
+  <link rel="manifest" href="/manifest.webmanifest" />
 </head>
 <body>
   <nav class="nav" aria-label="Primary">
-    <a class="nav-brand" href="/app">Amber<span> Calendar</span></a>
+    <a class="nav-brand" href="/app"><img class="brand-mark" src="/assets/icon.svg" alt="" width="26" height="26" />Veltplan<span> Day Planner</span></a>
     <div class="nav-links"><span id="who" class="lede" style="margin:0"></span><a href="#" id="logout">Log out</a></div>
   </nav>
   <main class="wrap">
@@ -123,9 +128,9 @@
   </main>
 
   <div class="talk-dock">
-    <button class="btn btn-primary" id="talk-open" type="button">Talk to Amber</button>
-    <div class="talk-panel" id="talk-panel" role="dialog" aria-label="Talk to Amber">
-      <div class="talk-head"><strong>Talk to Amber</strong><button type="button" class="btn btn-ghost" id="talk-close" style="padding:0.35rem 0.7rem">Close</button></div>
+    <button class="btn btn-primary" id="talk-open" type="button">Ask Veltplan</button>
+    <div class="talk-panel" id="talk-panel" role="dialog" aria-label="Veltplan Assistant">
+      <div class="talk-head"><strong>Veltplan Assistant</strong><button type="button" class="btn btn-ghost" id="talk-close" style="padding:0.35rem 0.7rem">Close</button></div>
       <div class="talk-log" id="talk-log"></div>
       <form class="talk-form" id="talk-form"><input class="field" id="talk-input" placeholder="Dentist Tuesday 3pm, remind me an hour before" required /><button class="btn btn-primary" type="submit">Send</button></form>
     </div>
@@ -342,7 +347,7 @@
       loadConn();
     }
 
-    /* ---------- Talk to Amber ---------- */
+    /* ---------- Ask Veltplan (assistant) ---------- */
     const history = [];
     const add = (text, me) => { const d = document.createElement("div"); d.className = "talk-bubble" + (me ? " me" : ""); d.textContent = text; $("talk-log").appendChild(d); $("talk-log").scrollTop = $("talk-log").scrollHeight; };
     const addConfirm = (c) => {
@@ -359,7 +364,7 @@
       };
       box.append(label, yes, " ", no); $("talk-log").appendChild(box); $("talk-log").scrollTop = $("talk-log").scrollHeight;
     };
-    add("Hi, I'm Amber. Tell me what to put on your calendar.");
+    add("Hi, I'm Veltplan Assistant. Tell me what to put on your calendar.");
     $("talk-open").onclick = () => $("talk-panel").classList.add("is-open");
     $("talk-close").onclick = () => $("talk-panel").classList.remove("is-open");
     $("talk-form").onsubmit = async (e) => {

@@ -85,7 +85,7 @@ const email = `smoke-${stamp}@amber-calendar-smoke.invalid`;
 const password = `Smoke-${randomBytes(9).toString("base64url")}`; // generated per run, never logged
 const title = `smoke event ${stamp}`;
 
-console.log(`Amber Calendar smoke test against ${origin} as ${email}`);
+console.log(`Veltplan smoke test against ${origin} as ${email}`);
 try {
   let r = await call(null, "GET", "/api/health");
   check("health: up with database", r.res.status === 200 && r.data?.ok === true && r.data?.db === true, `status ${r.res.status} ${JSON.stringify(r.data)}`);
