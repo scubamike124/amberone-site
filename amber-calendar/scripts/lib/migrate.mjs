@@ -19,6 +19,9 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { normalizeLegacyTimestamp } from "../../functions/_lib/timestamps.js";
+import { assertNoNullStrings } from "./export-guard.mjs";
+
+export { ExportNullStringError, NULLABLE_NON_TEXT_COLUMNS, assertNoNullStrings } from "./export-guard.mjs";
 
 export const EVENT_COLUMNS = ["id", "user_id", "title", "description", "location", "starts_at", "ends_at", "all_day", "recurrence", "recurrence_until", "timezone", "remind_minutes", "attendees", "visibility", "team_id", "external_id", "external_source", "created_at", "updated_at", "legacy_values_json"];
 export const REMINDER_COLUMNS = ["id", "user_id", "title", "body", "due_at", "status", "channel", "notify_email", "calendar_event_id", "sent_at", "created_at", "updated_at", "legacy_values_json"];
@@ -333,8 +336,10 @@ export function verifyAgainstTarget(report, targetTables) {
   };
 }
 
-/** Unwraps `wrangler d1 execute --json` output or a plain array. */
-export function rowsFromExport(parsed) {
-  if (Array.isArray(parsed) && parsed[0] && Array.isArray(parsed[0].results)) return parsed.flatMap((p) => p.results);
-  return Array.isArray(parsed) ? parsed : [];
+/** Unwraps a D1 `--json` export or a plain array. With `table`, also rejects the local-wrangler "null" text quirk. */
+export function rowsFromExport(parsed, { table = null } = {}) {
+  let rows;
+  if (Array.isArray(parsed) && parsed[0] && Array.isArray(parsed[0].results)) rows = parsed.flatMap((p) => p.results);
+  else rows = Array.isArray(parsed) ? parsed : [];
+  return table ? assertNoNullStrings(table, rows) : rows;
 }

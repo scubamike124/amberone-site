@@ -1,4 +1,5 @@
 import { ensureSchema, json, originFrom, sha256Hex, readJson } from "../../_lib/core.js";
+import { pruneAuthBookkeeping } from "../../_lib/rate-limit.js";
 import { runSocialCronTick } from "../../_lib/social-schedule.js";
 
 async function cronAuthorized(env, request) {
@@ -25,6 +26,7 @@ export async function onRequestPost(context) {
     origin: originFrom(context.request),
     platform: ["instagram", "nextdoor", "tiktok"].includes(platform) ? platform : null,
   });
+  await pruneAuthBookkeeping(db); // bounded, best effort, cron only
   return json({ ok: true, cloud: true, platform: platform || "all", result, at: new Date().toISOString() });
 }
 
