@@ -1,0 +1,35 @@
+# Amber Calendar
+
+A standalone personal and family calendar (website + installable web app + API), extracted from the calendar that already
+runs inside AmberOne. Read [docs/EXTRACTION-PLAN.md](docs/EXTRACTION-PLAN.md) first: it holds the verified inventory of what
+existed, the parity matrix, the migration procedure and the open blockers.
+
+## What is here
+
+- `functions/api/` Cloudflare Pages Functions: `calendar`, `reminders`, `teams` (family), `calendar-sync`, `google-calendar-oauth`, `connected-services`, `talk` (conversational scheduling), `notifications`, `auth/*`, `cron/reminders`, `health`.
+- `functions/_lib/` shared logic: `events.js` (event rules), `recurrence.js`, `secretbox.js` (token encryption), `core.js` (auth, sessions, audit), `schema.js` (single source of truth for `schema.sql`), Google and Composio clients.
+- `public/` the site and web app. `cron-worker/` the once-a-minute reminder trigger. `scripts/` schema generator and the AmberOne to Amber Calendar migration.
+
+## Run the tests (no network, no credentials)
+
+```
+npm test          # Node >= 22.5: real functions against a node:sqlite D1 shim
+```
+
+Optional local runtime check with the real Workers runtime (needs `npm install` for wrangler):
+
+```
+npx wrangler d1 execute amber-calendar --local --file=./schema.sql
+npx wrangler pages dev public --d1=DB=amber-calendar --local --binding TOKEN_ENCRYPTION_KEY=any-local-value-16+
+```
+
+## Configuration (names only; values come from Amber Vault, never from this repo)
+
+`TOKEN_ENCRYPTION_KEY`, `CRON_SECRET_HASH` (SHA-256 of the cron secret), `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`,
+`COMPOSIO_API_KEY`, `COMPOSIO_GOOGLE_CALENDAR_AUTH_CONFIG_ID`, `OPENAI_API_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`.
+Features whose configuration is missing say so plainly instead of pretending (`/api/health` reports which are on).
+
+## Boundaries
+
+Own accounts, own database, own cookie (`ac_session`), own branding. It never binds AmberOne's database and has no billing,
+social, CRM or beta code; `test/boundary-and-schema.test.mjs` enforces this.

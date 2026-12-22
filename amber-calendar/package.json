@@ -1,0 +1,18 @@
+{
+  "name": "amber-calendar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Amber Calendar: a standalone personal and family calendar, extracted from AmberOne.",
+  "type": "module",
+  "scripts": {
+    "schema": "node scripts/gen-schema.mjs",
+    "test": "node --no-warnings --test test/*.test.mjs",
+    "dev": "wrangler pages dev public --d1=DB=amber-calendar --local --port 8789",
+    "db:migrate:local": "wrangler d1 execute amber-calendar --local --file=./schema.sql",
+    "db:migrate:remote": "wrangler d1 execute amber-calendar --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "3.114.15"
+  },
+  "engines": { "node": ">=22.5" }
+}

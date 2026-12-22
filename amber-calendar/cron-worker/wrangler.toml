@@ -1,0 +1,8 @@
+name = "amber-calendar-cron"
+main = "index.js"
+compatibility_date = "2025-07-18"
+
+[triggers]
+crons = ["* * * * *"]
+
+# Set with `wrangler secret put CRON_SECRET`; CALENDAR_CRON_URL = https://<amber-calendar-domain>/api/cron/reminders

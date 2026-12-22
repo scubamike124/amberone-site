@@ -22,6 +22,9 @@ const PRUNE = [
   // Pages Functions source: wrangler compiles ./functions from the repository root, never from dist,
   // so a copy in dist would only be served as readable source code (it is not under _routes.json).
   "functions",
+  // Amber Calendar is a separate product that lives beside this one until it moves to its own repository; none of it
+  // may ship as AmberOne static files.
+  "amber-calendar",
 ];
 for (const p of PRUNE) rmSync(path.join(dist, p), { recursive: true, force: true });
 // Drop any remaining markdown (blueprints/readmes) anywhere in the tree.

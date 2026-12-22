@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Calendar · Amber Calendar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/calendar.css" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#2f7f86" />
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <nav class="nav" aria-label="Primary">
+    <a class="nav-brand" href="/app">Amber<span> Calendar</span></a>
+    <div class="nav-links"><span id="who" class="lede" style="margin:0"></span><a href="#" id="logout">Log out</a></div>
+  </nav>
+  <main class="wrap">
+    <div id="banner" class="banner"></div>
+    <div class="cal-tabs" id="tabs">
+      <a href="/app?view=calendar" data-view="calendar">Calendar</a>
+      <a href="/app?view=reminders" data-view="reminders">Reminders</a>
+      <a href="/app?view=family" data-view="family">Family</a>
+      <a href="/app?view=connections" data-view="connections">Google Calendar</a>
+    </div>
+
+    <section id="view-calendar" hidden>
+      <div class="cal-split">
+        <div>
+          <div class="cal-toolbar">
+            <button class="btn btn-ghost" id="prev" type="button" aria-label="Previous month">‹</button>
+            <h2 id="month-title"></h2>
+            <button class="btn btn-ghost" id="today" type="button">Today</button>
+            <button class="btn btn-ghost" id="next" type="button" aria-label="Next month">›</button>
+          </div>
+          <div class="cal-grid" id="grid"></div>
+        </div>
+        <div>
+          <div class="panel" style="margin-bottom:1rem">
+            <h2 id="day-title">Day</h2>
+            <div id="day-list"></div>
+          </div>
+          <div class="panel" id="needs-date" style="margin-bottom:1rem" hidden>
+            <h2>Needs a date</h2>
+            <p class="lede" style="font-size:0.85rem">These events came across without a readable date. Give each one a date to see it on the calendar.</p>
+            <div id="needs-date-list"></div>
+          </div>
+          <div class="panel">
+            <h2 id="form-heading">New event</h2>
+            <form id="event-form">
+              <input type="hidden" id="event_id" />
+              <label class="label" for="title">Title</label>
+              <input class="field" id="title" required placeholder="Dentist appointment" />
+              <div style="display:grid;gap:0.6rem;grid-template-columns:1fr 1fr">
+                <div><label class="label" for="starts_at">Starts</label><input class="field" id="starts_at" type="datetime-local" required /></div>
+                <div><label class="label" for="ends_at">Ends</label><input class="field" id="ends_at" type="datetime-local" /></div>
+              </div>
+              <label class="label" for="location">Where</label>
+              <input class="field" id="location" />
+              <label class="label" for="description">Notes</label>
+              <input class="field" id="description" />
+              <label class="label" for="people">People (comma-separated)</label>
+              <input class="field" id="people" placeholder="Alex, Jordan" />
+              <div style="display:grid;gap:0.6rem;grid-template-columns:1fr 1fr">
+                <div><label class="label" for="recurrence">Repeat</label>
+                  <select class="field" id="recurrence"><option value="none">Does not repeat</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>
+                <div><label class="label" for="recurrence_until">Repeat until</label><input class="field" id="recurrence_until" type="date" /></div>
+                <div><label class="label" for="visibility">Who can see it</label>
+                  <select class="field" id="visibility"><option value="private">Only me</option><option value="shared">My family</option></select></div>
+                <div><label class="label" for="remind_minutes">Remind me</label>
+                  <select class="field" id="remind_minutes"><option value="">No reminder</option><option value="0">At start time</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="1440">1 day before</option></select></div>
+              </div>
+              <label class="label" style="display:flex;gap:0.5rem;align-items:center"><input type="checkbox" id="all_day" /> All day</label>
+              <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+                <button class="btn btn-primary" type="submit" id="save-btn">Add event</button>
+                <button class="btn btn-ghost" type="button" id="cancel-edit" hidden>Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-reminders" hidden>
+      <div class="panel">
+        <h2>Reminders</h2>
+        <form id="reminder-form" style="display:grid;gap:0.6rem;grid-template-columns:2fr 1fr auto;align-items:end;margin-bottom:1rem">
+          <div><label class="label" for="r_title">Reminder</label><input class="field" id="r_title" required /></div>
+          <div><label class="label" for="r_due">When</label><input class="field" id="r_due" type="datetime-local" required /></div>
+          <button class="btn btn-primary" type="submit">Add</button>
+        </form>
+        <div id="reminder-list"></div>
+      </div>
+    </section>
+
+    <section id="view-family" hidden>
+      <div class="panel" style="margin-bottom:1rem">
+        <h2>Your family</h2>
+        <div id="family-list"></div>
+        <form id="family-create" style="display:flex;gap:0.5rem;margin-top:0.75rem;flex-wrap:wrap">
+          <input class="field" id="family_name" placeholder="Family name" style="max-width:16rem" />
+          <button class="btn btn-ghost" type="submit">Create family</button>
+        </form>
+      </div>
+      <div class="panel"><h2>Invitations for you</h2><div id="invite-list"></div></div>
+    </section>
+
+    <section id="view-connections" hidden>
+      <div class="panel">
+        <h2>Google Calendar</h2>
+        <p class="lede" id="gcal-status">Checking…</p>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <a class="btn btn-primary" id="gcal-connect" href="/api/google-calendar-oauth">Connect Google Calendar</a>
+          <button class="btn btn-ghost" id="gcal-sync" type="button">Sync now</button>
+          <button class="btn btn-ghost" id="gcal-disconnect" type="button" hidden>Disconnect</button>
+        </div>
+        <p class="lede" style="font-size:0.85rem;margin-top:0.75rem">Sync brings Google events into this calendar (one way). Events you create here stay here.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="talk-dock">
+    <button class="btn btn-primary" id="talk-open" type="button">Talk to Amber</button>
+    <div class="talk-panel" id="talk-panel" role="dialog" aria-label="Talk to Amber">
+      <div class="talk-head"><strong>Talk to Amber</strong><button type="button" class="btn btn-ghost" id="talk-close" style="padding:0.35rem 0.7rem">Close</button></div>
+      <div class="talk-log" id="talk-log"></div>
+      <form class="talk-form" id="talk-form"><input class="field" id="talk-input" placeholder="Dentist Tuesday 3pm, remind me an hour before" required /><button class="btn btn-primary" type="submit">Send</button></form>
+    </div>
+  </div>
+
+  <script src="/assets/app.js"></script>
+  <script>
+  (async () => {
+    const A = AmberCalendar, $ = (id) => document.getElementById(id), esc = (v) => A.esc(v);
+    const user = await A.requireAuth();
+    if (!user) return;
+    $("who").textContent = user.name || user.email;
+    $("logout").onclick = (e) => { e.preventDefault(); A.logout(); };
+    const banner = $("banner");
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const view = ["calendar", "reminders", "family", "connections"].includes(A.qs("view")) ? A.qs("view") : "calendar";
+    document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("is-on", a.dataset.view === view));
+    $("view-" + view).hidden = false;
+    if (A.qs("error")) A.showBanner(banner, "Google Calendar could not be connected: " + A.qs("error").replace(/_/g, " "), "err");
+    else if (A.qs("connected")) A.showBanner(banner, "Google Calendar connected.", "ok");
+
+    const pad = (n) => String(n).padStart(2, "0");
+    const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const peopleText = (raw) => { try { const p = typeof raw === "string" ? JSON.parse(raw) : raw; return Array.isArray(p) ? p.map((x) => x.name || x.email || x).join(", ") : ""; } catch { return ""; } };
+    const fmtTime = (e) => e.all_day ? "All day" : new Date(e.starts_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+    /* ---------- calendar view ---------- */
+    if (view === "calendar") {
+      let cursor = new Date(); cursor.setDate(1);
+      let selected = dayKey(new Date());
+      let byDay = new Map();
+      let editZone = null; // an edit keeps the event's own timezone, so its repeat-until date means the same day it displayed
+      const resetForm = () => {
+        editZone = null;
+        $("event-form").reset(); $("event_id").value = ""; $("remind_minutes").value = "30";
+        $("form-heading").textContent = "New event"; $("save-btn").textContent = "Add event"; $("cancel-edit").hidden = true;
+      };
+      function renderDay() {
+        const [y, m, d] = selected.split("-").map(Number);
+        $("day-title").textContent = new Date(y, m - 1, d).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+        const list = byDay.get(selected) || [];
+        $("day-list").innerHTML = list.length ? `<ul class="list">${list.map((e) => {
+          const mine = e.user_id === user.id, synced = Boolean(e.external_source), people = peopleText(e.attendees);
+          return `<li class="list-item"><div class="meta-col"><strong>${esc(e.title)}</strong>
+            <span class="sub">${esc(fmtTime(e))}${e.location ? " · " + esc(e.location) : ""}${e.recurrence ? " · repeats " + esc(e.recurrence) : ""}${e.visibility === "shared" ? " · family" : ""}${synced ? " · Google" : ""}</span>
+            ${people ? `<span class="sub">With ${esc(people)}</span>` : ""}${e.description ? `<span class="sub">${esc(e.description)}</span>` : ""}</div>
+            <div class="row-actions">${mine && !synced ? `<button class="btn btn-ghost btn-sm" data-edit="${esc(e.series_id || e.id)}">Edit</button>` : ""}${mine ? `<button class="btn btn-ghost btn-sm" data-del="${esc(e.series_id || e.id)}">Delete</button>` : ""}</div></li>`;
+        }).join("")}</ul>` : `<p class="empty-state">Nothing planned.</p>`;
+        $("day-list").querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+          if (!confirm("Delete this event" + (list.find((e) => (e.series_id || e.id) === b.dataset.del)?.recurrence ? " and all its repeats?" : "?"))) return;
+          const { res, data } = await A.api(`/api/calendar?id=${encodeURIComponent(b.dataset.del)}`, { method: "DELETE" });
+          if (!res.ok) return A.showBanner(banner, data.error || "Could not delete", "err");
+          load();
+        });
+        $("day-list").querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
+          const e = list.find((x) => (x.series_id || x.id) === b.dataset.edit);
+          $("event_id").value = e.series_id || e.id; $("title").value = e.title || ""; editZone = e.timezone || null;
+          // an occurrence is shown at its own date; editing changes the whole series, so pre-fill from the master's own
+          // start and end (series_start / series_ends_at, sent by the server), never from a later occurrence
+          $("starts_at").value = toLocalInput(e.series_start || e.starts_at); $("ends_at").value = toLocalInput(e.series_ends_at !== undefined ? e.series_ends_at : e.ends_at);
+          $("location").value = e.location || ""; $("description").value = e.description || ""; $("people").value = peopleText(e.attendees);
+          $("recurrence").value = e.recurrence || "none"; $("recurrence_until").value = A.dateInZone(e.recurrence_until, e.timezone);
+          $("visibility").value = e.visibility || "private"; $("all_day").checked = Boolean(e.all_day);
+          $("remind_minutes").value = e.remind_minutes === null || e.remind_minutes === undefined ? "" : String(e.remind_minutes);
+          $("form-heading").textContent = "Edit event"; $("save-btn").textContent = "Save changes"; $("cancel-edit").hidden = false; $("title").focus();
+        });
+      }
+      let allEvents = [];
+      function renderNeedsDate(rows) {
+        $("needs-date").hidden = !rows.length;
+        $("needs-date-list").innerHTML = rows.length ? `<ul class="list">${rows.map((r) => `<li class="list-item"><div class="meta-col"><strong>${esc(r.title)}</strong><span class="sub">Needs a date</span></div><div class="row-actions"><input class="field" type="datetime-local" data-when="${esc(r.id)}" aria-label="Date for ${esc(r.title)}" style="max-width:13rem" /><button class="btn btn-ghost btn-sm" data-setdate="${esc(r.id)}">Save date</button></div></li>`).join("")}</ul>` : "";
+        // only the date is sent, so the event's notes, place and people are left exactly as they are
+        $("needs-date-list").querySelectorAll("[data-setdate]").forEach((b) => b.onclick = async () => {
+          const input = $("needs-date-list").querySelector(`[data-when="${CSS.escape(b.dataset.setdate)}"]`);
+          if (!input.value) return A.showBanner(banner, "Pick a date and time first.", "err");
+          const { res, data } = await A.api("/api/calendar", { method: "PATCH", body: JSON.stringify({ id: b.dataset.setdate, starts_at: new Date(input.value).toISOString(), timezone: tz }) });
+          if (!res.ok) return A.showBanner(banner, data.error || "Could not save the date", "err");
+          A.showBanner(banner, "Date saved.", "ok"); load();
+        });
+      }
+      function renderGrid() {
+        $("month-title").textContent = cursor.toLocaleDateString([], { month: "long", year: "numeric" });
+        const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+        const start = new Date(first); start.setDate(1 - first.getDay());
+        const todayKey = dayKey(new Date());
+        const cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`);
+        for (let i = 0; i < 42; i++) {
+          const d = new Date(start); d.setDate(start.getDate() + i);
+          const k = dayKey(d), evs = byDay.get(k) || [];
+          cells.push(`<button type="button" class="cal-day${d.getMonth() !== cursor.getMonth() ? " is-out" : ""}${k === todayKey ? " is-today" : ""}${k === selected ? " is-sel" : ""}" data-day="${k}">
+            <span class="cal-num">${d.getDate()}</span>${evs.slice(0, 3).map((e) => `<span class="cal-chip${e.visibility === "shared" ? " is-shared" : ""}">${esc(e.title)}</span>`).join("")}${evs.length > 3 ? `<span class="cal-more">+${evs.length - 3} more</span>` : ""}</button>`);
+        }
+        $("grid").innerHTML = cells.join("");
+        $("grid").querySelectorAll("[data-day]").forEach((b) => b.onclick = () => { selected = b.dataset.day; renderGrid(); renderDay(); });
+      }
+      async function load() {
+        const from = new Date(cursor.getFullYear(), cursor.getMonth(), -7), to = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 8);
+        const { res, data } = await A.api(`/api/calendar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&limit=500`);
+        if (!res.ok) return A.showBanner(banner, data.error || "Could not load events", "err");
+        allEvents = data.events || [];
+        renderNeedsDate(data.needs_date || []);
+        byDay = new Map();
+        for (const e of allEvents) { const k = dayKey(new Date(e.starts_at)); (byDay.get(k) || byDay.set(k, []).get(k)).push(e); }
+        renderGrid(); renderDay();
+      }
+      $("prev").onclick = () => { cursor.setMonth(cursor.getMonth() - 1); load(); };
+      $("next").onclick = () => { cursor.setMonth(cursor.getMonth() + 1); load(); };
+      $("today").onclick = () => { cursor = new Date(); cursor.setDate(1); selected = dayKey(new Date()); load(); };
+      $("cancel-edit").onclick = resetForm;
+      $("event-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const id = $("event_id").value, rec = $("recurrence").value;
+        const payload = {
+          title: $("title").value.trim(), starts_at: new Date($("starts_at").value).toISOString(),
+          ends_at: $("ends_at").value ? new Date($("ends_at").value).toISOString() : null,
+          location: $("location").value.trim() || null, description: $("description").value.trim() || null, people: $("people").value.trim(),
+          recurrence: rec, recurrence_until: rec !== "none" && $("recurrence_until").value ? $("recurrence_until").value : null, // a plain date: the server ends it at the end of that day in the event's own timezone
+          visibility: $("visibility").value, all_day: $("all_day").checked, timezone: editZone || tz,
+          remind_minutes: $("remind_minutes").value === "" ? null : Number($("remind_minutes").value),
+        };
+        if (id) payload.id = id;
+        const { res, data } = await A.api("/api/calendar", { method: id ? "PATCH" : "POST", body: JSON.stringify(payload) });
+        if (!res.ok) return A.showBanner(banner, data.error || "Could not save", "err");
+        resetForm(); A.showBanner(banner, id ? "Event updated." : "Event added.", "ok"); load();
+      };
+      $("starts_at").value = toLocalInput(new Date(Date.now() + 3600e3).toISOString());
+      load();
+      window.__reloadCalendar = load;
+    }
+
+    /* ---------- reminders view ---------- */
+    if (view === "reminders") {
+      async function loadReminders() {
+        const { res, data } = await A.api("/api/reminders");
+        if (!res.ok) return A.showBanner(banner, data.error || "Could not load reminders", "err");
+        const rows = data.reminders || [];
+        $("reminder-list").innerHTML = rows.length ? `<ul class="list">${rows.map((r) => `<li class="list-item"><div class="meta-col"><strong>${esc(r.title)}</strong><span class="sub">${r.due_at ? esc(new Date(r.due_at).toLocaleString()) : "Needs a date"} · ${esc(r.status)}</span></div>
+          <div class="row-actions">${r.status === "pending" || r.status === "sent" ? `<button class="btn btn-ghost btn-sm" data-done="${esc(r.id)}">Done</button>` : ""}<button class="btn btn-ghost btn-sm" data-rdel="${esc(r.id)}">Delete</button></div></li>`).join("")}</ul>` : `<p class="empty-state">No reminders.</p>`;
+        $("reminder-list").querySelectorAll("[data-done]").forEach((b) => b.onclick = async () => { await A.api("/api/reminders", { method: "PATCH", body: JSON.stringify({ id: b.dataset.done, complete: true }) }); loadReminders(); });
+        $("reminder-list").querySelectorAll("[data-rdel]").forEach((b) => b.onclick = async () => { await A.api(`/api/reminders?id=${encodeURIComponent(b.dataset.rdel)}`, { method: "DELETE" }); loadReminders(); });
+      }
+      $("reminder-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const { res, data } = await A.api("/api/reminders", { method: "POST", body: JSON.stringify({ title: $("r_title").value.trim(), due_at: new Date($("r_due").value).toISOString() }) });
+        if (!res.ok) return A.showBanner(banner, data.error || "Could not add", "err");
+        $("reminder-form").reset(); loadReminders();
+      };
+      loadReminders();
+    }
+
+    /* ---------- family view ---------- */
+    if (view === "family") {
+      async function loadFamily() {
+        const { data: teams } = await A.api("/api/teams");
+        const list = Array.isArray(teams) ? teams : [];
+        const blocks = [];
+        for (const t of list) {
+          const { data: members } = await A.api(`/api/teams?action=members&team_id=${encodeURIComponent(t.id)}`);
+          const isOwner = t.owner_user_id === user.id;
+          blocks.push(`<div style="margin-bottom:1rem"><strong>${esc(t.name)}</strong>
+            <ul class="list">${(Array.isArray(members) ? members : []).filter((m) => m.status !== "removed" && m.status !== "rejected").map((m) => `<li class="list-item"><div class="meta-col"><span>${esc(m.invited_email || m.user_id)}</span><span class="sub">${esc(m.role)} · ${esc(m.status)}</span></div>${m.role !== "owner" && (isOwner || m.user_id === user.id) ? `<div class="row-actions"><button class="btn btn-ghost btn-sm" data-remove="${esc(m.id)}" data-team="${esc(t.id)}">${m.user_id === user.id ? "Leave" : "Remove"}</button></div>` : ""}</li>`).join("")}</ul>
+            ${isOwner ? `<form data-invite="${esc(t.id)}" style="display:flex;gap:0.5rem;flex-wrap:wrap"><input class="field" name="email" type="email" placeholder="family@example.com" required style="max-width:18rem" /><button class="btn btn-ghost" type="submit">Invite</button></form>` : ""}</div>`);
+        }
+        $("family-list").innerHTML = blocks.join("") || `<p class="empty-state">No family yet. Create one to share events.</p>`;
+        $("family-list").querySelectorAll("[data-invite]").forEach((f) => f.onsubmit = async (e) => {
+          e.preventDefault();
+          const { res, data } = await A.api("/api/teams", { method: "PATCH", body: JSON.stringify({ action: "invite", team_id: f.dataset.invite, email: f.email.value }) });
+          A.showBanner(banner, res.ok ? "Invitation sent." : data.error || "Could not invite", res.ok ? "ok" : "err"); loadFamily();
+        });
+        $("family-list").querySelectorAll("[data-remove]").forEach((b) => b.onclick = async () => {
+          if (!confirm("Remove this person from the family? Events they shared with the family become private.")) return;
+          const { res, data } = await A.api("/api/teams", { method: "PATCH", body: JSON.stringify({ action: "remove", team_id: b.dataset.team, member_id: b.dataset.remove }) });
+          if (!res.ok) A.showBanner(banner, data.error || "Could not remove", "err"); loadFamily();
+        });
+        const { data: inv } = await A.api("/api/teams?action=invites");
+        const invites = inv.invites || [];
+        $("invite-list").innerHTML = invites.length ? `<ul class="list">${invites.map((i) => `<li class="list-item"><div class="meta-col"><strong>${esc(i.team_name)}</strong><span class="sub">as ${esc(i.role)}</span></div><div class="row-actions"><button class="btn btn-primary btn-sm" data-acc="${esc(i.id)}">Accept</button><button class="btn btn-ghost btn-sm" data-rej="${esc(i.id)}">Decline</button></div></li>`).join("")}</ul>` : `<p class="empty-state">No pending invitations.</p>`;
+        const act = (action) => async (e) => { await A.api("/api/teams", { method: "PATCH", body: JSON.stringify({ action, member_id: e.target.dataset.acc || e.target.dataset.rej }) }); loadFamily(); };
+        $("invite-list").querySelectorAll("[data-acc]").forEach((b) => b.onclick = act("accept"));
+        $("invite-list").querySelectorAll("[data-rej]").forEach((b) => b.onclick = act("reject"));
+      }
+      $("family-create").onsubmit = async (e) => {
+        e.preventDefault();
+        await A.api("/api/teams", { method: "POST", body: JSON.stringify({ name: $("family_name").value.trim() || "Our family" }) });
+        $("family-create").reset(); loadFamily();
+      };
+      loadFamily();
+    }
+
+    /* ---------- connections view ---------- */
+    if (view === "connections") {
+      let conn = null;
+      async function loadConn() {
+        const { res, data } = await A.api("/api/connected-services");
+        if (!res.ok) return A.showBanner(banner, data.error || "Could not load", "err");
+        conn = (data.connections || []).find((c) => c.toolkit === "googlecalendar") || null;
+        const tk = (data.availableToolkits || [])[0];
+        const active = conn && String(conn.status).toUpperCase() === "ACTIVE";
+        $("gcal-status").textContent = active ? "Connected." : conn && conn.status === "needs_reconnect" ? "Google asked us to reconnect. Connect again to resume syncing." : tk && tk.connectable ? "Not connected." : "Google Calendar is not available on this site yet.";
+        $("gcal-connect").hidden = active || !(tk && tk.connectable);
+        $("gcal-sync").hidden = !active; $("gcal-disconnect").hidden = !conn;
+      }
+      $("gcal-sync").onclick = async () => {
+        $("gcal-sync").disabled = true;
+        const { res, data } = await A.api("/api/calendar-sync", { method: "POST", body: "{}" });
+        A.showBanner(banner, res.ok ? `Synced ${data.synced || 0} event(s)${data.removed ? `, removed ${data.removed}` : ""}.` : data.error || "Sync failed", res.ok ? "ok" : "err");
+        $("gcal-sync").disabled = false;
+      };
+      $("gcal-disconnect").onclick = async () => {
+        if (!conn || !confirm("Disconnect Google Calendar? Events already imported stay in your calendar.")) return;
+        await A.api(`/api/connected-services?id=${encodeURIComponent(conn.id)}`, { method: "DELETE" }); loadConn();
+      };
+      loadConn();
+    }
+
+    /* ---------- Talk to Amber ---------- */
+    const history = [];
+    const add = (text, me) => { const d = document.createElement("div"); d.className = "talk-bubble" + (me ? " me" : ""); d.textContent = text; $("talk-log").appendChild(d); $("talk-log").scrollTop = $("talk-log").scrollHeight; };
+    const addConfirm = (c) => {
+      const box = document.createElement("div"); box.className = "talk-bubble";
+      const label = document.createElement("div"); label.textContent = `Delete "${c.title || "this event"}"? This cannot be undone.`;
+      const yes = document.createElement("button"); yes.type = "button"; yes.className = "btn btn-primary btn-sm"; yes.textContent = "Delete";
+      const no = document.createElement("button"); no.type = "button"; no.className = "btn btn-ghost btn-sm"; no.textContent = "Keep it";
+      no.onclick = () => box.remove();
+      yes.onclick = async () => {
+        yes.disabled = no.disabled = true;
+        const { res, data } = await A.api("/api/talk", { method: "POST", body: JSON.stringify({ confirm_delete_id: c.confirm_delete_id }) });
+        box.remove(); add(res.ok ? data.reply || "Deleted." : data.error || "Could not delete that event.");
+        if (res.ok && window.__reloadCalendar) window.__reloadCalendar();
+      };
+      box.append(label, yes, " ", no); $("talk-log").appendChild(box); $("talk-log").scrollTop = $("talk-log").scrollHeight;
+    };
+    add("Hi, I'm Amber. Tell me what to put on your calendar.");
+    $("talk-open").onclick = () => $("talk-panel").classList.add("is-open");
+    $("talk-close").onclick = () => $("talk-panel").classList.remove("is-open");
+    $("talk-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const message = $("talk-input").value.trim(); if (!message) return;
+      add(message, true); $("talk-input").value = "";
+      const { data } = await A.api("/api/talk", { method: "POST", body: JSON.stringify({ message, history: history.slice(-10), timezone: tz }) });
+      const reply = data.reply || data.error || "I couldn't answer that just now.";
+      history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+      add(reply);
+      // The assistant can only ASK to delete; the customer's own click here is what carries it out.
+      for (const c of data.confirmations || []) addConfirm(c);
+      if ((data.toolsUsed || []).length && window.__reloadCalendar) window.__reloadCalendar();
+    };
+  })();
+  </script>
+</body>
+</html>
