@@ -142,7 +142,7 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
   const bounds = localDayBounds(dayKey, timeZone);
   const nowIso = new Date().toISOString();
 
-  const [events, pendingReminders, unreadNotifications, memories, openListItems, recentNotes] = await Promise.all([
+  const [events, pendingReminders, unreadNotifications, memories, openListItems, recentNotes, projectTasks] = await Promise.all([
     db
       .prepare(
         "SELECT id, title, starts_at, ends_at, all_day, location FROM calendar_events WHERE user_id = ? AND starts_at >= ? AND starts_at < ? ORDER BY starts_at ASC LIMIT 20",
@@ -174,6 +174,20 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
       .prepare("SELECT title, body, updated_at FROM notes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 3")
       .bind(user.id)
       .all(),
+    // Project tasks assigned to this user that are overdue or due within 3 days (active projects only).
+    db
+      .prepare(
+        `SELECT t.title, t.due_at, p.name AS project_name
+         FROM project_tasks t
+         JOIN projects p ON p.id = t.project_id AND p.status IN ('active', 'on_hold')
+         JOIN project_members pm ON pm.project_id = t.project_id AND pm.user_id = ? AND pm.status = 'active'
+         WHERE t.assigned_user_id = ? AND t.status != 'done' AND t.due_at IS NOT NULL
+           AND (CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END) <= ?
+         ORDER BY t.due_at ASC LIMIT 8`,
+      )
+      .bind(user.id, user.id, new Date(Date.now() + 3 * 86400000).toISOString())
+      .all()
+      .catch(() => ({ results: [] })),
   ]);
 
   return {
@@ -188,6 +202,7 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
     memories: memories.results || [],
     openListItems: openListItems.results || [],
     recentNotes: recentNotes.results || [],
+    projectTasks: projectTasks.results || [],
     weather: weather || null,
     window: bounds,
   };
@@ -251,6 +266,15 @@ export function buildTemplateSummary(ctx) {
     );
   }
 
+  if ((ctx.projectTasks || []).length) {
+    lines.push(
+      `Project tasks due: ${ctx.projectTasks
+        .slice(0, 4)
+        .map((t) => `${t.title} (${t.project_name}, ${t.due_at.slice(0, 10)})`)
+        .join("; ")}${ctx.projectTasks.length > 4 ? ` (+${ctx.projectTasks.length - 4} more)` : ""}.`,
+    );
+  }
+
   if (ctx.openListItems.length) {
     lines.push(
       `Open list items: ${ctx.openListItems
@@ -282,6 +306,7 @@ export async function polishWithOpenAI(apiKey, ctx, template) {
     weather: ctx.weather,
     events: ctx.events.map((e) => ({ title: e.title, starts_at: e.starts_at, location: e.location, all_day: e.all_day })),
     reminders: ctx.reminders.map((r) => ({ title: r.title, due_at: r.due_at })),
+    projectTasks: (ctx.projectTasks || []).map((t) => ({ title: t.title, project: t.project_name, due_at: t.due_at })),
     openListItems: ctx.openListItems.slice(0, 8),
     notifications: ctx.notifications.map((n) => n.title),
     memories: ctx.memories.map((m) => `${m.title}: ${m.content}`),
