@@ -179,9 +179,24 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
   PRIMARY KEY (bucket, window_start)
 );
 
+CREATE TABLE IF NOT EXISTS login_known_addresses (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addr_hash TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, addr_hash)
+);
+
 CREATE INDEX IF NOT EXISTS idx_auth_attempts_window ON auth_attempts(window_start);
 
 CREATE INDEX IF NOT EXISTS idx_talk_delete_confirmations_user ON talk_delete_confirmations(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_talk_delete_confirmations_expires ON talk_delete_confirmations(expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_talk_usage_day ON talk_usage(day);
+
+CREATE INDEX IF NOT EXISTS idx_email_usage_day ON email_usage(day);
+
+CREATE INDEX IF NOT EXISTS idx_resets_created ON password_resets(created_at);
 
 CREATE INDEX IF NOT EXISTS idx_oauth_states_user ON oauth_states(user_id);
 

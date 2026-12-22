@@ -12,6 +12,7 @@ import * as talk from "../functions/api/talk.js";
 import { createEvent, listEvents } from "../functions/_lib/events.js";
 import { clientIp } from "../functions/_lib/rate-limit.js";
 import { sha256Hex } from "../functions/_lib/core.js";
+import { pruneBookkeeping } from "../functions/_lib/housekeeping.js";
 
 const count = (db, sql, ...a) => db.rows(sql, ...a)[0].n;
 const ipH = (ip) => ({ "CF-Connecting-IP": ip });
@@ -82,7 +83,7 @@ test("defect 2: a flood of failures against one email only SLOWS a correct passw
   assert.ok(Date.now() - t0 >= 55, "the correct password was slowed");
 });
 
-test("defect 2: forgot-password never drops the first request per (email, address) and limits repeats from one address", async () => {
+test("defect 2: forgot-password: the first request is never dropped by other addresses, and repeats are limited (per account since the fourth review)", async () => {
   const db = await newDb();
   const u = await addUser(db);
   const mails = [];
@@ -91,10 +92,11 @@ test("defect 2: forgot-password never drops the first request per (email, addres
   try {
     const env = { RESEND_API_KEY: "k", EMAIL_FROM: "Cal <c@example.test>" };
     const ask = (ip) => call(forgot.onRequestPost, db, req("/api/auth/forgot-password", { method: "POST", body: { email: u.email }, headers: ipH(ip) }), env);
-    for (let i = 0; i < 12; i++) await ask(`198.51.100.${i + 1}`); // twelve different addresses, all first requests
-    assert.equal(mails.length, 12, "no first request is dropped, however many other addresses asked");
+    await ask("198.51.100.1"); // the owner's own first request always works, however many addresses asked since
+    assert.equal(mails.length, 1);
+    for (let i = 1; i < 12; i++) await ask(`198.51.100.${i + 1}`); // eleven other addresses: nothing more is mailed inside five minutes
     for (let i = 0; i < 20; i++) await ask("192.0.2.77"); // one address repeating
-    assert.ok(mails.length < 12 + 20 && mails.length <= 12 + 10, `repeats from one address are limited (${mails.length})`);
+    assert.equal(mails.length, 1, `one reset mail per account per five minutes (${mails.length})`);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -119,6 +121,7 @@ test("defect 3: expired/used delete confirmations and usage rows older than 14 d
   db.exec(`INSERT INTO email_usage (user_id,day,sent) VALUES ('${u.id}','${today}',1)`);
 
   await talk.runTool("delete_calendar_event", { id: event.id }, { db, user: { id: u.id } });
+  await pruneBookkeeping(db); // prune runs from the cron path only (fourth review), not from the request
 
   assert.equal(count(db, "SELECT COUNT(*) n FROM talk_delete_confirmations WHERE id LIKE 'exp%' OR id LIKE 'used%'"), 0, "expired and used confirmations are gone");
   assert.equal(count(db, "SELECT COUNT(*) n FROM talk_delete_confirmations"), 1, "the new, live confirmation stays");

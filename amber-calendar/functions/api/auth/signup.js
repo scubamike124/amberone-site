@@ -23,7 +23,7 @@ import {
   targetIterations,
 
 } from "../../_lib/core.js";
-import { RATE_LIMITED_MESSAGE, allowAuthAttempt, retryAfterSeconds } from "../../_lib/rate-limit.js";
+import { RATE_LIMITED_MESSAGE, allowAuthAttempt, recordKnownAddress, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 
 
@@ -104,6 +104,7 @@ export async function onRequestPost(context) {
 
 
     const session = await createSession(db, id);
+    await recordKnownAddress(db, id, context.request);
 
     const user = await db
 

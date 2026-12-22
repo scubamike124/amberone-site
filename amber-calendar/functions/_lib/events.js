@@ -94,6 +94,13 @@ function textField(value, field, max) {
   return value;
 }
 
+/** A title that is being changed must still be a real one, as on create: empty, blank or null is a 400, never "keep the old". */
+function requiredTitle(value) {
+  const title = titleField(value);
+  if (!title) throw new HttpError(400, "title must not be empty");
+  return title;
+}
+
 function titleField(value) {
   if (value !== undefined && value !== null && typeof value !== "string") throw new HttpError(400, "title must be text");
   const title = String(value ?? "").trim();
@@ -318,7 +325,14 @@ export async function updateEvent(db, user, body) {
   let teamId = null;
   if (visibility === "shared") teamId = await resolveShareTeam(db, user, body.team_id || body.teamId || existing.team_id || null);
 
-  const timezone = body.timezone !== undefined ? normalizeTimezone(body.timezone) : existing.timezone;
+  // An empty or null timezone clears it; anything that is not text, or not a real zone, is a 400 rather than silently lost.
+  let timezone = existing.timezone;
+  if (body.timezone !== undefined) {
+    if (body.timezone !== null && typeof body.timezone !== "string") throw new HttpError(400, "timezone must be text");
+    const tzText = String(body.timezone ?? "").trim();
+    if (tzText && !isValidTimeZone(tzText)) throw new HttpError(400, "timezone must be a valid IANA time zone");
+    timezone = tzText || null;
+  }
   // A migrated row whose time could not be read has a NULL start. Editing anything else must still work (so the owner
   // can rename it or clear its reminder); the start stays NULL until a real one is supplied.
   const startsRaw = body.starts_at || body.startsAt;
@@ -340,7 +354,7 @@ export async function updateEvent(db, user, body) {
   // Only when the request touches the start or the end: a legacy row whose stored times are already inverted can still be renamed.
   if (startsRaw || endsRaw !== undefined) checkOrder(startsAt, nextEnd);
   const next = {
-    title: body.title !== undefined ? titleField(body.title) || existing.title : existing.title,
+    title: body.title !== undefined ? requiredTitle(body.title) : existing.title,
     description: body.description !== undefined ? textField(body.description, "description", MAX_DESCRIPTION_LENGTH) : existing.description,
     location: body.location !== undefined ? textField(body.location, "location", MAX_LOCATION_LENGTH) : existing.location,
     starts_at: startsAt,

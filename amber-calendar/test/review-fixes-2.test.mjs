@@ -446,8 +446,8 @@ test("defect 8: forgot-password is rate limited with the same generic reply, and
   assert.ok(mails[0].html.includes("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;Bob&quot;"));
   const replies = [first.body];
   for (let i = 0; i < 14; i++) replies.push((await ask1("198.51.100.1", u.email)).body);
-  assert.equal(mails.length, 10, "at most 10 per email per address per window");
-  assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets"), 10);
+  assert.equal(mails.length, 1, "repeats inside five minutes are suppressed per account (fourth review)");
+  assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets"), 1);
   assert.ok(replies.every((b) => JSON.stringify(b) === JSON.stringify(first.body)), "limited and unlimited replies are indistinguishable");
   // per IP: one address cannot mail many different customers
   const db2 = await newDb();

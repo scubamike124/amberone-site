@@ -27,7 +27,7 @@ test("every statement applies cleanly to an empty database, twice (idempotent)",
   const db = await newDb();
   for (const s of SCHEMA_STATEMENTS) await db.prepare(s).run();
   const tables = db.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => r.name).sort();
-  assert.deepEqual(tables, ["audit_logs", "auth_attempts", "calendar_events", "connected_accounts", "email_usage", "migration_log", "notifications", "oauth_states", "password_resets", "reminder_attempts", "reminders", "sessions", "talk_delete_confirmations", "talk_usage", "team_members", "teams", "users"]);
+  assert.deepEqual(tables, ["audit_logs", "auth_attempts", "calendar_events", "connected_accounts", "email_usage", "login_known_addresses", "migration_log", "notifications", "oauth_states", "password_resets", "reminder_attempts", "reminders", "sessions", "talk_delete_confirmations", "talk_usage", "team_members", "teams", "users"]);
 });
 
 test("schema: legacy_values_json exists on events and reminders, starts_at/due_at are nullable only for migration, native rows leave it NULL", async () => {

@@ -25,7 +25,7 @@ import {
   nowIso,
 
 } from "../../_lib/core.js";
-import { RATE_LIMITED_MESSAGE, beginLogin, retryAfterSeconds } from "../../_lib/rate-limit.js";
+import { RATE_LIMITED_MESSAGE, beginLogin, recordKnownAddress, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 
 
@@ -139,6 +139,7 @@ export async function onRequestPost(context) {
     }
 
     await gate.release();
+    await recordKnownAddress(db, user.id, context.request);
 
     const session = await createSession(db, user.id);
 

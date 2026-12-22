@@ -11,7 +11,6 @@
  */
 import { ensureSchema, getUserFromRequest, json, nowIso, randomToken, readJson, uid, writeAudit } from "../_lib/core.js";
 import { HttpError, createEvent, deleteEvent, listEvents, loadEvent, toIsoInstant, updateEvent } from "../_lib/events.js";
-import { pruneBookkeeping } from "../_lib/housekeeping.js";
 
 /*
  * TRUST MODEL (second review). The model's output is untrusted: event titles, locations and notes (including ones a
@@ -179,7 +178,6 @@ export async function runTool(name, args, { db, user }) {
       if (!target || target.user_id !== user.id) throw new HttpError(404, "Event not found");
       const confirmId = `dc_${randomToken(24)}`;
       const ts = nowIso();
-      await pruneBookkeeping(db); // keeps the confirmation and usage tables from growing for ever
       await db
         .prepare("INSERT INTO talk_delete_confirmations (id, user_id, event_id, title, expires_at, used_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)")
         .bind(confirmId, user.id, target.id, String(target.title || "").slice(0, 200), new Date(Date.now() + CONFIRMATION_TTL_MS).toISOString(), ts)
@@ -235,12 +233,13 @@ export function wrapUntrusted(data) {
 async function confirmDelete(db, user, rawId) {
   const id = String(rawId || "");
   const now = nowIso();
-  const claim = await db
-    .prepare("UPDATE talk_delete_confirmations SET used_at = ? WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?")
+  // One statement claims the confirmation and returns what it was for, so nothing (a cron prune included) can remove the
+  // row between "claimed" and "read": either this request wins and has the event id, or it gets a clean 404.
+  const row = await db
+    .prepare("UPDATE talk_delete_confirmations SET used_at = ? WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? RETURNING event_id, title")
     .bind(now, id, user.id, now)
-    .run();
-  if (claim?.meta?.changes !== 1) return json({ error: "That confirmation was not found, has expired or was already used. Ask again if you still want it deleted." }, 404);
-  const row = await db.prepare("SELECT event_id, title FROM talk_delete_confirmations WHERE id = ? AND user_id = ?").bind(id, user.id).first();
+    .first();
+  if (!row) return json({ error: "That confirmation was not found, has expired or was already used. Ask again if you still want it deleted." }, 404);
   try {
     await deleteEvent(db, user, row.event_id, { via: "talk-confirmed" });
   } catch (err) {

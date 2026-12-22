@@ -24,7 +24,10 @@ export async function takeAttempt(db, bucket, { limit, now = Date.now() } = {}) 
     .run();
   if (Math.random() < 0.02) {
     try {
-      await db.prepare("DELETE FROM auth_attempts WHERE window_start < ?").bind(windowStart - AUTH_WINDOW_MS * 4).run();
+      await db
+        .prepare("DELETE FROM auth_attempts WHERE rowid IN (SELECT rowid FROM auth_attempts WHERE window_start < ? LIMIT 200)")
+        .bind(windowStart - AUTH_WINDOW_MS * 4)
+        .run();
     } catch {
       // housekeeping only
     }
@@ -84,17 +87,56 @@ export async function allowAuthAttempt(db, request, action, email = null, now = 
   return ipOk && emailOk;
 }
 
-/** Per-email failures (across all addresses) after which a login is slowed. It is never refused on this count alone. */
+/** Per-email failures (across all addresses) after which a login is slowed. */
 export const LOGIN_GLOBAL_SLOW_AFTER = 100;
+/**
+ * Per-email failures (across all addresses) in one window after which only addresses that have signed in to that account
+ * before may keep trying it. Below this nobody is refused on the email's total, so a few strangers cannot lock the owner out;
+ * above it the slowdown alone is not a cap (parallel requests absorb it), so unknown addresses are refused outright.
+ */
+export const LOGIN_GLOBAL_REFUSE_AFTER = 300;
 const GLOBAL_COUNTER_CAP = 100_000;
+/** Addresses remembered per customer (most recent first). */
+export const KNOWN_ADDRESS_LIMIT = 10;
+
+const addressHash = (ip) => sha256Hex(`login-address:${ip}`);
+
+/** Remembers the caller's address (hashed /64-or-IPv4 key) as one this customer has signed in from; keeps the 10 most recent. Best effort. */
+export async function recordKnownAddress(db, userId, request, now = new Date()) {
+  try {
+    const hash = await addressHash(clientIp(request));
+    await db
+      .prepare("INSERT INTO login_known_addresses (user_id, addr_hash, last_at) VALUES (?, ?, ?) ON CONFLICT(user_id, addr_hash) DO UPDATE SET last_at = excluded.last_at")
+      .bind(userId, hash, now.toISOString())
+      .run();
+    await db
+      .prepare("DELETE FROM login_known_addresses WHERE user_id = ? AND addr_hash NOT IN (SELECT addr_hash FROM login_known_addresses WHERE user_id = ? ORDER BY last_at DESC, addr_hash LIMIT ?)")
+      .bind(userId, userId, KNOWN_ADDRESS_LIMIT)
+      .run();
+  } catch (err) {
+    console.error("recording known address failed", err);
+  }
+}
+
+async function isKnownAddress(db, email, request) {
+  const user = await db.prepare("SELECT id FROM users WHERE email = ?").bind(String(email).toLowerCase()).first();
+  if (!user) return false;
+  const row = await db
+    .prepare("SELECT 1 AS ok FROM login_known_addresses WHERE user_id = ? AND addr_hash = ?")
+    .bind(user.id, await addressHash(clientIp(request)))
+    .first();
+  return !!row;
+}
 
 /**
  * Login limiter. Charges the (email, address) bucket (AUTH_EMAIL_LIMIT per window) and the address bucket (AUTH_IP_LIMIT)
  * BEFORE any password work, so a flood cannot burn PBKDF2 time and concurrent requests cannot overshoot. Only the
- * caller's own address can be locked: ten bad logins from ten other addresses leave the owner's address untouched, so the
- * right password from the owner's address always succeeds unless that address has itself failed too often.
- * A separate per-email failure counter across all addresses never refuses anyone; it only reports `slow: true` once it is
- * high, so the caller can delay the answer.
+ * caller's own address can be locked by those two: ten bad logins from ten other addresses leave the owner's address untouched.
+ * A per-email failure counter across all addresses slows the answer once it passes LOGIN_GLOBAL_SLOW_AFTER, and once it
+ * passes LOGIN_GLOBAL_REFUSE_AFTER refuses (429, the same reply as any limit) every address that has no earlier successful
+ * login for that email. The counter is incremented first and read after, so parallel requests cannot all slip under the cap.
+ * It never depends on whether the email has an account (an unknown email is refused identically). The owner's known
+ * addresses always get through; a new address signs in via password reset.
  * Returns { allowed, slow, release }. Call release() after a SUCCESSFUL login: it takes the attempt back out of the
  * buckets, so only failures count.
  */
@@ -113,11 +155,17 @@ export async function beginLogin(db, request, email, now = Date.now()) {
     if (ipOk) await refundAttempt(db, ipBucket, now);
     return { allowed: false, slow: false, release: async () => {} };
   }
-  const failuresSoFar = await peekAttempts(db, globalBucket, now);
   await takeAttempt(db, globalBucket, { limit: GLOBAL_COUNTER_CAP, now });
+  const failuresIncludingThis = await peekAttempts(db, globalBucket, now);
+  if (failuresIncludingThis > LOGIN_GLOBAL_REFUSE_AFTER && !(await isKnownAddress(db, email, request))) {
+    await refundAttempt(db, globalBucket, now);
+    await refundAttempt(db, pairBucket, now);
+    await refundAttempt(db, ipBucket, now);
+    return { allowed: false, slow: false, release: async () => {} };
+  }
   return {
     allowed: true,
-    slow: failuresSoFar >= LOGIN_GLOBAL_SLOW_AFTER,
+    slow: failuresIncludingThis - 1 >= LOGIN_GLOBAL_SLOW_AFTER,
     release: async () => {
       await refundAttempt(db, pairBucket, now);
       await refundAttempt(db, ipBucket, now);
