@@ -11,9 +11,11 @@ import {
   sessionCookie,
   sha256Hex,
   targetIterations,
+  timingSafeEqual,
   uid,
   writeAudit,
 } from "../../_lib/core.js";
+import { RATE_LIMITED_MESSAGE, beginTokenAttempt, retryAfterSeconds } from "../../_lib/rate-limit.js";
 import {
   BETA_KIND,
   BETA_NAME,
@@ -23,15 +25,34 @@ import {
   isBetaAccount,
 } from "../../_lib/beta.js";
 
-async function mintOk(env, request) {
+/**
+ * True when the caller holds the assist secret or the beta bootstrap token. Comparisons are constant-time, and wrong guesses
+ * are limited per address (charged first, given back when right), like the other secret-redeeming endpoints.
+ */
+async function mintOk(env, request, db) {
   const assist = env.ASSIST_LOGIN_SECRET;
   const providedAssist = request.headers.get("X-Assist-Secret") || "";
-  if (assist && providedAssist && providedAssist === assist) return true;
-  const expectedHash = env.BETA_BOOTSTRAP_HASH || "487af7742502e246bf069bb7258b2671684a43b908bc27b9adc401bce159d7df";
   const providedBoot = request.headers.get("X-Beta-Bootstrap") || "";
-  if (!expectedHash || !providedBoot) return false;
-  const got = await sha256Hex(providedBoot);
-  return got === expectedHash;
+  if (!providedAssist && !providedBoot) return { ok: false, limited: false };
+  const gate = await beginTokenAttempt(db, request, "betamint", `${providedAssist}\n${providedBoot}`);
+  if (!gate.allowed) return { ok: false, limited: true };
+  let ok = false;
+  if (assist && providedAssist && timingSafeEqual(providedAssist, assist)) ok = true;
+  if (!ok && providedBoot) {
+    const expectedHash = env.BETA_BOOTSTRAP_HASH || "487af7742502e246bf069bb7258b2671684a43b908bc27b9adc401bce159d7df";
+    ok = !!expectedHash && timingSafeEqual(await sha256Hex(providedBoot), expectedHash);
+  }
+  if (ok) await gate.release();
+  return { ok, limited: false };
+}
+
+async function denyMint(context, db) {
+  if (!db) return json({ error: "Database not configured" }, 503);
+  await ensureSchema(db);
+  const res = await mintOk(context.env, context.request, db);
+  if (res.ok) return null;
+  if (res.limited) return json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": retryAfterSeconds() });
+  return json({ error: "Unauthorized" }, 401);
 }
 
 async function ensureBetaUser(db, env, { email, name, expiresAt }) {
@@ -150,10 +171,9 @@ export async function onRequestGet(context) {
 
 /** POST { email?, name?, days? } with X-Assist-Secret — mint a revocable beta link. */
 export async function onRequestPost(context) {
-  if (!(await mintOk(context.env, context.request))) return json({ error: "Unauthorized" }, 401);
   const db = context.env.DB;
-  if (!db) return json({ error: "Database not configured" }, 503);
-  await ensureSchema(db);
+  const denied = await denyMint(context, db);
+  if (denied) return denied;
   await ensureBetaSchema(db);
 
   const body = await readJson(context.request);
@@ -192,10 +212,9 @@ export async function onRequestPost(context) {
 
 /** DELETE { id } with X-Assist-Secret — revoke immediately. */
 export async function onRequestDelete(context) {
-  if (!(await mintOk(context.env, context.request))) return json({ error: "Unauthorized" }, 401);
   const db = context.env.DB;
-  if (!db) return json({ error: "Database not configured" }, 503);
-  await ensureSchema(db);
+  const denied = await denyMint(context, db);
+  if (denied) return denied;
   await ensureBetaSchema(db);
   const body = await readJson(context.request);
   const id = String(body.id || body.inviteId || "");

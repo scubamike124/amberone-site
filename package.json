@@ -17,6 +17,7 @@
     "test:auth": "node scripts/auth-hardening.test.mjs",
     "test:ratelimit": "node --no-warnings scripts/auth-ratelimit.test.mjs",
     "test:tokens": "node --no-warnings scripts/auth-token-hardening.test.mjs",
+    "test:review": "node --no-warnings scripts/review-fixes.test.mjs",
     "test:projects": "node --no-warnings scripts/projects.test.mjs",
     "test:smoke": "node scripts/smoke.mjs",
     "test:e2e": "node scripts/e2e-customer-journey.mjs",
