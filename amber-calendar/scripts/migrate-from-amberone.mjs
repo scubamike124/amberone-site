@@ -10,13 +10,22 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { buildMigration, rowsFromExport, verifyAgainstTarget } from "./lib/migrate.mjs";
+import { buildMigration, ExportNullStringError, rowsFromExport, verifyAgainstTarget } from "./lib/migrate.mjs";
 
 const TABLES = ["users", "calendar_events", "reminders", "teams", "team_members", "connected_accounts"];
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : null; };
-const load = (dir, t) => { const f = path.join(dir, `${t}.json`); return existsSync(f) ? rowsFromExport(JSON.parse(readFileSync(f, "utf8"))) : []; };
+const load = (dir, t) => { const f = path.join(dir, `${t}.json`); return existsSync(f) ? rowsFromExport(JSON.parse(readFileSync(f, "utf8")), { table: t }) : []; };
 
 const cmd = process.argv[2];
+try {
+  main();
+} catch (err) {
+  if (!(err instanceof ExportNullStringError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
+
+function main() {
 if (cmd === "plan") {
   const dir = arg("export"), usersFile = arg("users"), out = arg("out");
   if (!dir || !usersFile || !out) { console.error("plan needs --export, --users and --out"); process.exit(2); }
@@ -36,4 +45,5 @@ if (cmd === "plan") {
 } else {
   console.error("usage: migrate-from-amberone.mjs plan|verify (see header)");
   process.exit(2);
+}
 }

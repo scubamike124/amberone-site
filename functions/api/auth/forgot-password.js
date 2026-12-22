@@ -14,7 +14,15 @@ import {
 
   uid,
 
+  ensureSchema,
+
 } from "../../_lib/core.js";
+import { allowForgotAttempt } from "../../_lib/rate-limit.js";
+
+/** At most one reset mail per account per 5 minutes and six per 24 hours, across all requesting addresses. */
+const RESET_MIN_GAP_MS = 5 * 60_000;
+const RESET_MAX_PER_DAY = 6;
+const GENERIC_REPLY = { ok: true, message: "If that email exists, a reset link was sent." };
 
 
 
@@ -51,6 +59,7 @@ export async function onRequestPost(context) {
     const db = context.env.DB;
 
     if (!db) return json({ error: "Database not configured" }, 503);
+    await ensureSchema(db);
 
 
 
@@ -63,6 +72,10 @@ export async function onRequestPost(context) {
       .toLowerCase();
 
     if (!email) return json({ error: "Email required" }, 400);
+    // Per-(email, address) and per-address limit. Over the limit the reply is the same generic one a normal request gets
+    // (nothing is sent or stored), so the limiter cannot be used to tell which addresses have accounts. It is keyed on the
+    // caller's own address, so nobody else can use up the owner's reset request by asking for it first.
+    if (!(await allowForgotAttempt(db, context.request, email))) return json(GENERIC_REPLY);
 
 
 
@@ -106,17 +119,31 @@ export async function onRequestPost(context) {
 
     const expires = new Date(Date.now() + 1000 * 60 * 60).toISOString();
 
-    await db
-
+    // Per-customer cap, whatever addresses the requests come from: one reset mail per 5 minutes and six per 24 hours for
+    // each account, so many addresses (or many requests) cannot flood one person's mailbox or grow password_resets. The check
+    // and the insert are ONE statement, so parallel requests cannot both pass it. The owner's own first request always finds
+    // no earlier row and goes through. A suppressed request gets exactly the reply a sent one does (nothing sent or stored).
+    const inserted = await db
       .prepare(
-
-        "INSERT INTO password_resets (id, user_id, token_hash, expires_at, used_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
-
+        `INSERT INTO password_resets (id, user_id, token_hash, expires_at, used_at, created_at)
+         SELECT ?, ?, ?, ?, NULL, ?
+         WHERE (SELECT COUNT(*) FROM password_resets WHERE user_id = ? AND created_at > ?) = 0
+           AND (SELECT COUNT(*) FROM password_resets WHERE user_id = ? AND created_at > ?) < ?`,
       )
-
-      .bind(id, user.id, tokenHash, expires, created)
-
+      .bind(
+        id,
+        user.id,
+        tokenHash,
+        expires,
+        created,
+        user.id,
+        new Date(Date.now() - RESET_MIN_GAP_MS).toISOString(),
+        user.id,
+        new Date(Date.now() - 24 * 3_600_000).toISOString(),
+        RESET_MAX_PER_DAY,
+      )
       .run();
+    if (inserted?.meta?.changes !== 1) return json(GENERIC_REPLY);
 
 
 

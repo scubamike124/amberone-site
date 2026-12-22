@@ -32,6 +32,22 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TEXT NOT NULL
 );
 
+-- Login/signup/forgot-password attempt counters (one row per bucket per 15-minute window).
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  bucket TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (bucket, window_start)
+);
+
+-- The last few addresses each customer signed in from (hashed, at most 10 per customer).
+CREATE TABLE IF NOT EXISTS login_known_addresses (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addr_hash TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, addr_hash)
+);
+
 CREATE TABLE IF NOT EXISTS billing_events (
   id TEXT PRIMARY KEY,
   user_id TEXT,
@@ -301,6 +317,9 @@ CREATE TABLE IF NOT EXISTS automation_runs (
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
+CREATE INDEX IF NOT EXISTS idx_resets_created ON password_resets(created_at);
+CREATE INDEX IF NOT EXISTS idx_resets_user_created ON password_resets(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_window ON auth_attempts(window_start);
 CREATE INDEX IF NOT EXISTS idx_users_stripe_customer ON users(stripe_customer_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at);

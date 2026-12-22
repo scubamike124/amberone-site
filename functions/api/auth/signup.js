@@ -23,6 +23,7 @@ import {
   targetIterations,
 
 } from "../../_lib/core.js";
+import { RATE_LIMITED_MESSAGE, allowAuthAttempt, recordKnownAddress, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 
 
@@ -55,6 +56,11 @@ export async function onRequestPost(context) {
     const plan = body.plan ? String(body.plan).toLowerCase() : null;
 
 
+
+    // Per-IP and per-email limit on every attempt (valid or not), so signup cannot be used to flood accounts or probe emails.
+    if (!(await allowAuthAttempt(db, context.request, "signup", email))) {
+      return json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": retryAfterSeconds() });
+    }
 
     if (!email || !email.includes("@")) return json({ error: "Valid email required" }, 400);
 
@@ -97,6 +103,8 @@ export async function onRequestPost(context) {
       .run();
 
 
+
+    await recordKnownAddress(db, id, context.request);
 
     const session = await createSession(db, id);
 

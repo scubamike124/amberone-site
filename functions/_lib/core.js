@@ -660,6 +660,21 @@ export async function ensureSchema(db) {
 )`,
     `CREATE INDEX IF NOT EXISTS idx_beta_invites_hash ON beta_invites(token_hash)`,
     `CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id)`,
+    `CREATE TABLE IF NOT EXISTS auth_attempts (
+  bucket TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (bucket, window_start)
+)`,
+    `CREATE TABLE IF NOT EXISTS login_known_addresses (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addr_hash TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, addr_hash)
+)`,
+    `CREATE INDEX IF NOT EXISTS idx_auth_attempts_window ON auth_attempts(window_start)`,
+    `CREATE INDEX IF NOT EXISTS idx_resets_created ON password_resets(created_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_resets_user_created ON password_resets(user_id, created_at)`,
     `CREATE INDEX IF NOT EXISTS idx_users_stripe_customer ON users(stripe_customer_id)`,
     `CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id)`,
     `CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at)`,
