@@ -14,17 +14,37 @@ import { onRequest as teamsHandler } from "../functions/api/teams.js";
 import { gatherBriefingContext } from "../functions/_lib/briefing.js";
 
 function makeD1() {
+  const d1ref = {};
   const sqlite = new DatabaseSync(":memory:");
   const wrap = (sql, args = []) => ({
     bind: (...a) => wrap(sql, a),
     first: async () => sqlite.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: sqlite.prepare(sql).all(...args) }),
     run: async () => {
+      if (d1ref.failSql && d1ref.failSql.test(sql)) throw new Error(`injected failure: ${sql}`);
       const r = sqlite.prepare(sql).run(...args);
       return { success: true, meta: { changes: Number(r.changes) } };
     },
   });
-  return { prepare: (sql) => wrap(sql), raw: sqlite };
+  const d1 = {
+    prepare: (sql) => wrap(sql),
+    // D1 batch semantics: all statements in one transaction, rolled back together on failure.
+    batch: async (stmts) => {
+      sqlite.exec("BEGIN");
+      try {
+        const out = [];
+        for (const st of stmts) out.push(await st.run());
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (e) {
+        sqlite.exec("ROLLBACK");
+        throw e;
+      }
+    },
+    raw: sqlite,
+    failSql: null, // test hook: statements matching this regex throw when executed
+  };
+  return Object.assign(d1ref, d1);
 }
 
 const db = makeD1();
@@ -318,6 +338,149 @@ await check("deleting a project removes its work items but keeps uploaded files 
   const f = db.raw.prepare("SELECT project_id FROM files WHERE id='f1'").get();
   assert.ok(f, "file row preserved");
   assert.equal(f.project_id, null);
+});
+
+console.log("\n=== review-fix regressions ===");
+const erin = await makeUser("erin@example.com", "Erin");
+const vic = await makeUser("vic@example.com", "Vic");
+const fay = await makeUser("fay@example.com", "Fay");
+const rp = (await P(erin, "POST", "/api/projects", { name: "Review fixes" })).data.project.id;
+const addTo = async (owner, project, user, role) => {
+  const inv = await P(owner, "PATCH", "/api/projects", { action: "invite", project_id: project, email: user.email, role });
+  assert.equal(inv.status, 200, `invite ${role}`);
+  assert.equal((await P(user, "PATCH", "/api/projects", { action: "accept", member_id: inv.data.id })).status, 200);
+  return inv.data.id;
+};
+const rpFay = await addTo(erin, rp, fay, "admin");
+const rpVic = await addTo(erin, rp, vic, "viewer");
+
+await check("only the owner can invite an admin (admin inviting admin is refused)", async () => {
+  const r = await P(fay, "PATCH", "/api/projects", { action: "invite", project_id: rp, email: "newadmin@example.com", role: "admin" });
+  assert.equal(r.status, 403);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM project_members WHERE invited_email = 'newadmin@example.com'").get().n, 0);
+  assert.equal((await P(fay, "PATCH", "/api/projects", { action: "invite", project_id: rp, email: "newmember@example.com", role: "member" })).status, 200);
+  assert.equal((await P(erin, "PATCH", "/api/projects", { action: "invite", project_id: rp, email: "newadmin@example.com", role: "admin" })).status, 200);
+});
+
+await check("due dates are normalised: date-only kept, other parseable text and offsets become UTC ISO, junk rejected", async () => {
+  const mk = async (due_at) => P(erin, "POST", "/api/projects", { action: "task", project_id: rp, title: `due ${due_at}`, due_at });
+  const stored = (r) => db.raw.prepare("SELECT due_at FROM project_tasks WHERE id = ?").get(r.data.id).due_at;
+  assert.equal(stored(await mk("2099-03-04")), "2099-03-04");
+  assert.equal(stored(await mk("Dec 1 2099")), "2099-12-01T00:00:00.000Z");
+  assert.equal(stored(await mk("2099-01-01T10:00:00+05:00")), "2099-01-01T05:00:00.000Z");
+  assert.equal((await mk("2099-02-31")).status, 400, "impossible date-only is rejected");
+  assert.equal((await mk("soon")).status, 400);
+  const upd = await P(erin, "PATCH", "/api/projects", { action: "task_update", task_id: (await mk("2099-05-05")).data.id, due_at: "Jan 2 2099" });
+  assert.equal(upd.status, 200);
+});
+
+await check("action=due and overdue flags treat free-text dates and date-only values consistently", async () => {
+  const solo = (await P(erin, "POST", "/api/projects", { name: "Due check" })).data.project.id;
+  await P(erin, "POST", "/api/projects", { action: "task", project_id: solo, title: "text-past", assigned_user_id: erin.id, due_at: "Jan 5 2020" });
+  await P(erin, "POST", "/api/projects", { action: "task", project_id: solo, title: "date-past", assigned_user_id: erin.id, due_at: "2020-01-06" });
+  await P(erin, "POST", "/api/projects", { action: "task", project_id: solo, title: "offset-past", assigned_user_id: erin.id, due_at: "2020-01-07T09:00:00-08:00" });
+  const r = await P(erin, "GET", "/api/projects?action=due&days=0");
+  const mine = r.data.tasks.filter((t) => t.project_id === solo);
+  assert.deepEqual(mine.map((t) => t.title), ["text-past", "date-past", "offset-past"]);
+  assert.ok(mine.every((t) => t.overdue === true));
+  const ctx = await gatherBriefingContext(db, { id: erin.id, name: "Erin" }, { mode: "morning", timeZone: "UTC", dayKey: "2026-12-22", weather: null });
+  assert.deepEqual(ctx.projectTasks.map((t) => t.title).filter((t) => t.endsWith("-past")), ["text-past", "date-past", "offset-past"]);
+});
+
+await check("days=0 is honoured (not turned into 7); days is clamped to 0..365", async () => {
+  const solo = (await P(erin, "POST", "/api/projects", { name: "Days check" })).data.project.id;
+  const in3 = new Date(Date.now() + 3 * 86400000).toISOString();
+  await P(erin, "POST", "/api/projects", { action: "task", project_id: solo, title: "in-3-days", assigned_user_id: erin.id, due_at: in3 });
+  const titles = async (q) => (await P(erin, "GET", `/api/projects?action=due&days=${q}`)).data;
+  const zero = await titles(0);
+  assert.equal(zero.days, 0);
+  assert.ok(!zero.tasks.some((t) => t.title === "in-3-days"));
+  assert.ok((await titles(7)).tasks.some((t) => t.title === "in-3-days"));
+  assert.equal((await titles(9999)).days, 365);
+  assert.equal((await titles(-5)).days, 0);
+  assert.equal((await titles("abc")).days, 7);
+});
+
+await check("task delete requires active non-viewer membership (assignee-only access is not enough)", async () => {
+  const mkTask = async (title, creator = erin) => (await P(creator, "POST", "/api/projects", { action: "task", project_id: rp, title })).data.id;
+  const exists = (id) => Boolean(db.raw.prepare("SELECT 1 FROM project_tasks WHERE id = ?").get(id));
+  // Non-member who is still recorded as assignee.
+  const t1 = await mkTask("ghost-assigned");
+  db.raw.prepare("UPDATE project_tasks SET assigned_user_id = ? WHERE id = ?").run(mallory.id, t1);
+  assert.equal((await P(mallory, "DELETE", `/api/projects?task_id=${t1}`)).status, 404);
+  assert.ok(exists(t1));
+  // Viewer who is recorded as assignee.
+  const t2 = await mkTask("viewer-assigned");
+  db.raw.prepare("UPDATE project_tasks SET assigned_user_id = ? WHERE id = ?").run(vic.id, t2);
+  assert.equal((await P(vic, "DELETE", `/api/projects?task_id=${t2}`)).status, 404);
+  assert.ok(exists(t2));
+  // Removed member who is still the assignee.
+  const t3 = await mkTask("removed-assigned");
+  db.raw.prepare("UPDATE project_tasks SET assigned_user_id = ? WHERE id = ?").run(bob.id, t3);
+  assert.equal((await P(bob, "DELETE", `/api/projects?task_id=${t3}`)).status, 404);
+  assert.ok(exists(t3));
+  // Legitimate paths still work: manager, active-member assignee, active-member creator.
+  assert.equal((await P(fay, "DELETE", `/api/projects?task_id=${t1}`)).status, 200);
+  const memberUser = await makeUser("gus@example.com", "Gus");
+  await addTo(erin, rp, memberUser, "member");
+  const t4 = await mkTask("member-assigned");
+  db.raw.prepare("UPDATE project_tasks SET assigned_user_id = ? WHERE id = ?").run(memberUser.id, t4);
+  assert.equal((await P(memberUser, "DELETE", `/api/projects?task_id=${t4}`)).status, 200);
+  const t5 = await mkTask("member-created", memberUser);
+  assert.equal((await P(memberUser, "DELETE", `/api/projects?task_id=${t5}`)).status, 200);
+  const t6 = await mkTask("someone-elses");
+  assert.equal((await P(memberUser, "DELETE", `/api/projects?task_id=${t6}`)).status, 404);
+});
+
+await check("a comment cannot reference a task from another project", async () => {
+  const other = (await P(alice, "POST", "/api/projects", { name: "Other customer project" })).data.project.id;
+  const foreign = (await P(alice, "POST", "/api/projects", { action: "task", project_id: other, title: "foreign" })).data.id;
+  const r = await P(erin, "POST", "/api/projects", { action: "comment", project_id: rp, task_id: foreign, body: "cross-project" });
+  assert.equal(r.status, 400);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM project_comments WHERE body = 'cross-project'").get().n, 0);
+  const own = (await P(erin, "POST", "/api/projects", { action: "task", project_id: rp, title: "own" })).data.id;
+  assert.equal((await P(erin, "POST", "/api/projects", { action: "comment", project_id: rp, task_id: own, body: "ok" })).status, 201);
+});
+
+await check("removing a member audits the exact task ids that were unassigned", async () => {
+  const proj = (await P(erin, "POST", "/api/projects", { name: "Audit removal" })).data.project.id;
+  const gone = await makeUser("hal@example.com", "Hal");
+  const goneMember = await addTo(erin, proj, gone, "member");
+  const ids = [];
+  for (const title of ["a", "b"]) {
+    ids.push((await P(erin, "POST", "/api/projects", { action: "task", project_id: proj, title, assigned_user_id: gone.id })).data.id);
+  }
+  assert.equal((await P(erin, "PATCH", "/api/projects", { action: "member_remove", project_id: proj, member_id: goneMember })).status, 200);
+  const row = db.raw.prepare("SELECT meta_json FROM audit_logs WHERE action = 'project.member_remove' AND resource_id = ?").get(proj);
+  const meta = JSON.parse(row.meta_json);
+  assert.deepEqual([...meta.unassigned_task_ids].sort(), [...ids].sort());
+  assert.equal(meta.user_id, gone.id);
+});
+
+await check("project delete is all-or-nothing: an injected failure leaves the project intact", async () => {
+  const proj = (await P(erin, "POST", "/api/projects", { name: "Atomic" })).data.project.id;
+  await P(erin, "POST", "/api/projects", { action: "task", project_id: proj, title: "t" });
+  await P(erin, "POST", "/api/projects", { action: "comment", project_id: proj, body: "c" });
+  await P(erin, "POST", "/api/projects", { action: "message", project_id: proj, body: "m" });
+  db.raw.prepare("INSERT INTO files (id,user_id,project_id,name,size,r2_key,created_at,updated_at) VALUES ('f-atomic',?,?,'z.txt',1,'k2',?,?)").run(erin.id, proj, nowIso(), nowIso());
+  const count = (table) => db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ?`).get(proj).n;
+  db.failSql = /DELETE FROM projects WHERE/;
+  let status = null;
+  try {
+    status = (await P(erin, "DELETE", `/api/projects?id=${proj}`)).status;
+  } catch {
+    status = "threw";
+  } finally {
+    db.failSql = null;
+  }
+  assert.notEqual(status, 200);
+  assert.equal(count("project_tasks"), 1, "tasks kept");
+  assert.equal(count("project_comments"), 1, "comments kept");
+  assert.equal(count("project_messages"), 1, "messages kept");
+  assert.equal(count("project_members"), 1, "members kept");
+  assert.equal(count("files"), 1, "file still attached");
+  assert.equal((await P(erin, "DELETE", `/api/projects?id=${proj}`)).status, 200, "delete works once the fault clears");
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM projects WHERE id = ?").get(proj).n, 0);
 });
 
 console.log("");

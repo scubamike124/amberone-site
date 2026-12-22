@@ -19,13 +19,25 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 const has = (body, key) => Object.prototype.hasOwnProperty.call(body, key);
 
-/** A date/time the API accepts: YYYY-MM-DD or anything Date can parse. Empty/null clears. */
+/**
+ * A date/time the API accepts. Empty/null clears. Stored in exactly two canonical forms so SQL and JS
+ * comparisons agree: date-only "YYYY-MM-DD" (kept as is) or a full UTC ISO string (toISOString()).
+ */
 function parseWhen(value) {
   if (value === null || value === undefined || value === "") return { ok: true, value: null };
-  const text = String(value).trim();
-  if (!DATE_ONLY.test(text) && Number.isNaN(Date.parse(text))) return { ok: false };
-  return { ok: true, value: text.slice(0, 40) };
+  const text = String(value).trim().slice(0, 100);
+  if (DATE_ONLY.test(text)) {
+    const d = new Date(`${text}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== text) return { ok: false };
+    return { ok: true, value: text };
+  }
+  const t = Date.parse(text);
+  if (Number.isNaN(t)) return { ok: false };
+  return { ok: true, value: new Date(t).toISOString() };
 }
+
+/** SQL for a due value: date-only values are due through the end of that (UTC) day, matching isPastDue. */
+export const DUE_END_SQL = "(CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END)";
 
 /** Date-only values are due through the end of that (UTC) day. */
 export function isPastDue(due, now = Date.now()) {
@@ -178,7 +190,8 @@ export async function onRequest(context) {
     }
 
     if (action === "due") {
-      const days = Math.min(90, Math.max(0, Number.parseInt(url.searchParams.get("days") || "7", 10) || 7));
+      const parsedDays = Number.parseInt(url.searchParams.get("days") ?? "7", 10);
+      const days = Math.min(365, Math.max(0, Number.isNaN(parsedDays) ? 7 : parsedDays));
       const horizon = new Date(Date.now() + days * 86400000).toISOString();
       const rows = await db
         .prepare(
@@ -188,8 +201,8 @@ export async function onRequest(context) {
            JOIN project_members pm ON pm.project_id = t.project_id AND pm.user_id = ? AND pm.status = 'active'
            WHERE t.assigned_user_id = ? AND t.status != 'done' AND t.due_at IS NOT NULL
              AND p.status IN ('active', 'on_hold')
-             AND (CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END) <= ?
-           ORDER BY t.due_at ASC LIMIT 100`,
+             AND ${DUE_END_SQL} <= ?
+           ORDER BY ${DUE_END_SQL} ASC LIMIT 100`,
         )
         .bind(user.id, user.id, horizon)
         .all();
@@ -255,6 +268,10 @@ export async function onRequest(context) {
       const email = normalizeEmail(body.email);
       if (!isValidEmail(email)) return json({ error: "A valid email address is required" }, 400);
       const role = ASSIGNABLE_ROLES.has(String(body.role)) ? String(body.role) : "member";
+      // Same rule as member_role: only the owner may grant admin.
+      if (role === "admin" && member.role !== "owner") {
+        return json({ error: "Only the project owner can invite admins" }, 403);
+      }
       const result = await inviteEmail(db, { projectId: body.project_id, email, role, inviter: user });
       if (result.conflict) return json({ error: "That person is already invited or is a member" }, 409);
       await writeAudit(db, { userId: user.id, action: "project.invite", resourceType: "project", resourceId: body.project_id });
@@ -354,18 +371,27 @@ export async function onRequest(context) {
       }
       // Status change (not delete) keeps the audit trail; the person can be re-invited later.
       await db.prepare("UPDATE project_members SET status = 'removed' WHERE id = ?").bind(target.id).run();
+      let unassignedTaskIds = [];
       if (target.user_id) {
-        await db
-          .prepare("UPDATE project_tasks SET assigned_user_id = NULL, updated_at = ? WHERE project_id = ? AND assigned_user_id = ?")
-          .bind(nowIso(), body.project_id, target.user_id)
-          .run();
+        const affected = await db
+          .prepare("SELECT id FROM project_tasks WHERE project_id = ? AND assigned_user_id = ?")
+          .bind(body.project_id, target.user_id)
+          .all();
+        unassignedTaskIds = (affected.results || []).map((r) => r.id);
+        if (unassignedTaskIds.length) {
+          await db
+            .prepare("UPDATE project_tasks SET assigned_user_id = NULL, updated_at = ? WHERE project_id = ? AND assigned_user_id = ?")
+            .bind(nowIso(), body.project_id, target.user_id)
+            .run();
+        }
       }
       await writeAudit(db, {
         userId: user.id,
         action: isSelf ? "project.member_leave" : "project.member_remove",
         resourceType: "project",
         resourceId: body.project_id,
-        meta: { member_id: target.id },
+        // The unassigned task ids (and their previous assignee) let the removal be undone.
+        meta: { member_id: target.id, user_id: target.user_id || null, unassigned_task_ids: unassignedTaskIds },
       });
       return json({ ok: true, status: "removed" });
     }
@@ -509,6 +535,13 @@ export async function onRequest(context) {
       if (!member || member.role === "viewer") return json({ error: "Not found" }, 404);
       const text = String(body.body || "").trim();
       if (!text) return json({ error: "body is required" }, 400);
+      if (body.task_id) {
+        const own = await db
+          .prepare("SELECT 1 AS ok FROM project_tasks WHERE id = ? AND project_id = ?")
+          .bind(String(body.task_id), body.project_id)
+          .first();
+        if (!own) return json({ error: "task_id does not belong to this project" }, 400);
+      }
       const id = uid("pcom");
       await db
         .prepare("INSERT INTO project_comments (id, project_id, task_id, user_id, body, created_at) VALUES (?,?,?,?,?,?)")
@@ -550,8 +583,16 @@ export async function onRequest(context) {
     if (taskId) {
       const task = await db.prepare("SELECT * FROM project_tasks WHERE id = ?").bind(taskId).first();
       if (!task) return json({ error: "Task not found" }, 404);
+      // Everyone needs current, non-viewer membership: owner/admin, or the assignee or creator while still a member.
       const member = await requireMember(db, task.project_id, user);
-      if (!canManage(member) && task.assigned_user_id !== user.id) return json({ error: "Not found" }, 404);
+      if (!member || member.role === "viewer") return json({ error: "Not found" }, 404);
+      if (!canManage(member) && task.assigned_user_id !== user.id) {
+        const created = await db
+          .prepare("SELECT 1 AS ok FROM audit_logs WHERE action = 'project.task_create' AND resource_id = ? AND user_id = ? AND meta_json LIKE ? LIMIT 1")
+          .bind(task.project_id, user.id, `%"task_id":${JSON.stringify(taskId)}%`)
+          .first();
+        if (!created) return json({ error: "Not found" }, 404);
+      }
       await db.prepare("DELETE FROM project_tasks WHERE id = ?").bind(taskId).run();
       await writeAudit(db, { userId: user.id, action: "project.task_delete", resourceType: "project", resourceId: task.project_id, meta: { task_id: taskId } });
       return json({ ok: true });
@@ -560,13 +601,16 @@ export async function onRequest(context) {
     if (!id) return json({ error: "id is required" }, 400);
     const project = await db.prepare("SELECT * FROM projects WHERE id = ? AND owner_user_id = ?").bind(id, user.id).first();
     if (!project) return json({ error: "Not found" }, 404);
-    await db.prepare("DELETE FROM project_comments WHERE project_id = ?").bind(id).run();
-    await db.prepare("DELETE FROM project_messages WHERE project_id = ?").bind(id).run();
-    await db.prepare("DELETE FROM project_tasks WHERE project_id = ?").bind(id).run();
-    await db.prepare("DELETE FROM project_members WHERE project_id = ?").bind(id).run();
+    // One D1 batch (a single transaction): all of it happens or none of it, so a failure cannot half-delete.
     // Uploaded files belong to their uploader: detach them from the project instead of orphaning or deleting them.
-    await db.prepare("UPDATE files SET project_id = NULL WHERE project_id = ?").bind(id).run().catch(() => {});
-    await db.prepare("DELETE FROM projects WHERE id = ?").bind(id).run();
+    await db.batch([
+      db.prepare("UPDATE files SET project_id = NULL WHERE project_id = ?").bind(id),
+      db.prepare("DELETE FROM project_comments WHERE project_id = ?").bind(id),
+      db.prepare("DELETE FROM project_messages WHERE project_id = ?").bind(id),
+      db.prepare("DELETE FROM project_tasks WHERE project_id = ?").bind(id),
+      db.prepare("DELETE FROM project_members WHERE project_id = ?").bind(id),
+      db.prepare("DELETE FROM projects WHERE id = ?").bind(id),
+    ]);
     await writeAudit(db, { userId: user.id, action: "project.delete", resourceType: "project", resourceId: id });
     return json({ ok: true });
   }

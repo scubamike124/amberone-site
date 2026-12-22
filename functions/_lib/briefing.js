@@ -183,7 +183,7 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
          JOIN project_members pm ON pm.project_id = t.project_id AND pm.user_id = ? AND pm.status = 'active'
          WHERE t.assigned_user_id = ? AND t.status != 'done' AND t.due_at IS NOT NULL
            AND (CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END) <= ?
-         ORDER BY t.due_at ASC LIMIT 8`,
+         ORDER BY (CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END) ASC LIMIT 8`,
       )
       .bind(user.id, user.id, new Date(Date.now() + 3 * 86400000).toISOString())
       .all()
