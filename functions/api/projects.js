@@ -1,4 +1,5 @@
 import {
+  auditStatement,
   createNotification,
   ensureSchema,
   getUserFromRequest,
@@ -6,46 +7,21 @@ import {
   json,
   normalizeEmail,
   nowIso,
+  notificationStatement,
   readJson,
   uid,
   writeAudit,
 } from "../_lib/core.js";
+import { normalizeBodyIds } from "../_lib/ids.js";
+import { isPastDue, loadDueTasks, parseWhen } from "../_lib/project-due.js";
 import { userIsTeamMember } from "../_lib/team-gate.js";
 
 const ASSIGNABLE_ROLES = new Set(["admin", "member", "viewer"]);
 const TASK_STATUS = new Set(["open", "done", "reopened"]);
 const PROJECT_STATUS = new Set(["active", "on_hold", "completed", "archived"]);
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const ID_FIELDS = ["id", "project_id", "task_id", "member_id", "team_id", "assigned_user_id"];
 
 const has = (body, key) => Object.prototype.hasOwnProperty.call(body, key);
-
-/**
- * A date/time the API accepts. Empty/null clears. Stored in exactly two canonical forms so SQL and JS
- * comparisons agree: date-only "YYYY-MM-DD" (kept as is) or a full UTC ISO string (toISOString()).
- */
-function parseWhen(value) {
-  if (value === null || value === undefined || value === "") return { ok: true, value: null };
-  const text = String(value).trim().slice(0, 100);
-  if (DATE_ONLY.test(text)) {
-    const d = new Date(`${text}T00:00:00.000Z`);
-    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== text) return { ok: false };
-    return { ok: true, value: text };
-  }
-  const t = Date.parse(text);
-  if (Number.isNaN(t)) return { ok: false };
-  return { ok: true, value: new Date(t).toISOString() };
-}
-
-/** SQL for a due value: date-only values are due through the end of that (UTC) day, matching isPastDue. */
-export const DUE_END_SQL = "(CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END)";
-
-/** Date-only values are due through the end of that (UTC) day. */
-export function isPastDue(due, now = Date.now()) {
-  if (!due) return false;
-  if (DATE_ONLY.test(due)) return due < new Date(now).toISOString().slice(0, 10);
-  const t = Date.parse(due);
-  return !Number.isNaN(t) && t < now;
-}
 
 const taskOverdue = (t) => t.status !== "done" && isPastDue(t.due_at);
 const projectOverdue = (p) => (p.status === "active" || p.status === "on_hold") && isPastDue(p.deadline);
@@ -131,7 +107,15 @@ async function notifyProjectMembers(db, projectId, exceptUserId, payload) {
   }
 }
 
-/** Create or re-open a pending invite (shared by single and team invites). */
+const INVITE_CHUNK = 50;
+
+const chunk = (list, size) => {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+};
+
+/** Create or re-open a pending invite (single invite). */
 async function inviteEmail(db, { projectId, email, role, inviter }) {
   const existing = await db
     .prepare("SELECT id, status FROM project_members WHERE project_id = ? AND lower(invited_email) = lower(?) LIMIT 1")
@@ -164,6 +148,67 @@ async function inviteEmail(db, { projectId, email, role, inviter }) {
   return { id };
 }
 
+/**
+ * Invite many people with a bounded number of D1 calls: chunked IN() lookups for the existing members and
+ * accounts, then the inserts/updates/notifications in db.batch chunks of INVITE_CHUNK statements
+ * (about 2 + ceil(n/50)*3 calls for n people instead of 4-5 per person).
+ */
+async function inviteEmails(db, { projectId, emails, role, inviter }) {
+  const unique = [...new Set(emails.filter(Boolean))];
+  let skipped = emails.length - unique.length;
+  const existing = new Map();
+  const accounts = new Map();
+  for (const part of chunk(unique, INVITE_CHUNK)) {
+    const marks = part.map(() => "?").join(",");
+    const members = await db
+      .prepare(`SELECT id, status, lower(invited_email) AS email FROM project_members WHERE project_id = ? AND lower(invited_email) IN (${marks})`)
+      .bind(projectId, ...part)
+      .all();
+    for (const m of members.results || []) existing.set(m.email, m);
+    const users = await db.prepare(`SELECT id, email FROM users WHERE email IN (${marks})`).bind(...part).all();
+    for (const u of users.results || []) accounts.set(String(u.email).toLowerCase(), u.id);
+  }
+  const project = await db.prepare("SELECT name FROM projects WHERE id = ?").bind(projectId).first();
+  const now = nowIso();
+  const statements = [];
+  let invited = 0;
+  for (const email of unique) {
+    const prior = existing.get(email);
+    if (prior && prior.status !== "rejected" && prior.status !== "removed") {
+      skipped++;
+      continue;
+    }
+    if (prior) {
+      statements.push(
+        db
+          .prepare("UPDATE project_members SET role = ?, status = 'pending', user_id = NULL, created_at = ? WHERE id = ?")
+          .bind(role, now, prior.id),
+      );
+    } else {
+      statements.push(
+        db
+          .prepare("INSERT INTO project_members (id, project_id, user_id, role, invited_email, status, created_at) VALUES (?,?,?,?,?,?,?)")
+          .bind(uid("pm"), projectId, null, role, email, "pending", now),
+      );
+    }
+    const accountId = accounts.get(email);
+    if (accountId) {
+      statements.push(
+        notificationStatement(db, {
+          userId: accountId,
+          kind: "invite",
+          title: `Project invite: ${project?.name || "AmberOne"}`,
+          body: `${inviter.name || inviter.email} invited you as ${role}.`,
+          href: "/dashboard/projects",
+        }),
+      );
+    }
+    invited++;
+  }
+  for (const part of chunk(statements, INVITE_CHUNK)) await db.batch(part);
+  return { invited, skipped };
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   const db = env.DB;
@@ -192,23 +237,13 @@ export async function onRequest(context) {
     if (action === "due") {
       const parsedDays = Number.parseInt(url.searchParams.get("days") ?? "7", 10);
       const days = Math.min(365, Math.max(0, Number.isNaN(parsedDays) ? 7 : parsedDays));
-      const horizon = new Date(Date.now() + days * 86400000).toISOString();
-      const rows = await db
-        .prepare(
-          `SELECT t.*, p.name AS project_name
-           FROM project_tasks t
-           JOIN projects p ON p.id = t.project_id
-           JOIN project_members pm ON pm.project_id = t.project_id AND pm.user_id = ? AND pm.status = 'active'
-           WHERE t.assigned_user_id = ? AND t.status != 'done' AND t.due_at IS NOT NULL
-             AND p.status IN ('active', 'on_hold')
-             AND ${DUE_END_SQL} <= ?
-           ORDER BY ${DUE_END_SQL} ASC LIMIT 100`,
-        )
-        .bind(user.id, user.id, horizon)
-        .all();
+      const now = Date.now();
+      // Due times are computed in JS (project-due.js), the same rule as the overdue flag, not by SQL string comparison.
+      const { tasks, needsValidDue } = await loadDueTasks(db, user.id, { horizonMs: now + days * 86400000, limit: 100 });
       return json({
         days,
-        tasks: (rows.results || []).map((t) => ({ ...t, overdue: taskOverdue(t) })),
+        tasks: tasks.map((t) => ({ ...t, overdue: taskOverdue(t) })),
+        needs_valid_due: needsValidDue,
       });
     }
 
@@ -233,6 +268,8 @@ export async function onRequest(context) {
 
   if (method === "POST" || method === "PATCH") {
     const body = await readJson(request);
+    const idError = normalizeBodyIds(body, ID_FIELDS);
+    if (idError) return json({ error: idError }, 400);
     const action = String(body.action || (method === "POST" && !body.id ? "create" : "") || "");
 
     if (action === "create" || (method === "POST" && !body.action && !body.id && body.name)) {
@@ -292,13 +329,12 @@ export async function onRequest(context) {
         )
         .bind(project.team_id, user.id)
         .all();
-      let invited = 0;
-      let skipped = 0;
-      for (const row of people.results || []) {
-        const r = await inviteEmail(db, { projectId: project.id, email: normalizeEmail(row.email), role: "member", inviter: user });
-        if (r.conflict) skipped++;
-        else invited++;
-      }
+      const { invited, skipped } = await inviteEmails(db, {
+        projectId: project.id,
+        emails: (people.results || []).map((row) => normalizeEmail(row.email)),
+        role: "member",
+        inviter: user,
+      });
       await writeAudit(db, {
         userId: user.id,
         action: "project.invite_team",
@@ -370,7 +406,6 @@ export async function onRequest(context) {
         }
       }
       // Status change (not delete) keeps the audit trail; the person can be re-invited later.
-      await db.prepare("UPDATE project_members SET status = 'removed' WHERE id = ?").bind(target.id).run();
       let unassignedTaskIds = [];
       if (target.user_id) {
         const affected = await db
@@ -378,21 +413,27 @@ export async function onRequest(context) {
           .bind(body.project_id, target.user_id)
           .all();
         unassignedTaskIds = (affected.results || []).map((r) => r.id);
-        if (unassignedTaskIds.length) {
-          await db
-            .prepare("UPDATE project_tasks SET assigned_user_id = NULL, updated_at = ? WHERE project_id = ? AND assigned_user_id = ?")
-            .bind(nowIso(), body.project_id, target.user_id)
-            .run();
-        }
       }
-      await writeAudit(db, {
-        userId: user.id,
-        action: isSelf ? "project.member_leave" : "project.member_remove",
-        resourceType: "project",
-        resourceId: body.project_id,
-        // The unassigned task ids (and their previous assignee) let the removal be undone.
-        meta: { member_id: target.id, user_id: target.user_id || null, unassigned_task_ids: unassignedTaskIds },
-      });
+      // One D1 batch (a single transaction): the removal, the unassignment and its audit row all happen or none do.
+      const removal = [db.prepare("UPDATE project_members SET status = 'removed' WHERE id = ?").bind(target.id)];
+      if (unassignedTaskIds.length) {
+        removal.push(
+          db
+            .prepare("UPDATE project_tasks SET assigned_user_id = NULL, updated_at = ? WHERE project_id = ? AND assigned_user_id = ?")
+            .bind(nowIso(), body.project_id, target.user_id),
+        );
+      }
+      removal.push(
+        auditStatement(db, {
+          userId: user.id,
+          action: isSelf ? "project.member_leave" : "project.member_remove",
+          resourceType: "project",
+          resourceId: body.project_id,
+          // The unassigned task ids (and their previous assignee) let the removal be undone.
+          meta: { member_id: target.id, user_id: target.user_id || null, unassigned_task_ids: unassignedTaskIds },
+        }),
+      );
+      await db.batch(removal);
       return json({ ok: true, status: "removed" });
     }
 
@@ -449,9 +490,9 @@ export async function onRequest(context) {
       const now = nowIso();
       await db
         .prepare(
-          "INSERT INTO project_tasks (id, project_id, assigned_user_id, title, body, due_at, status, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO project_tasks (id, project_id, assigned_user_id, title, body, due_at, status, position, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
-        .bind(id, body.project_id, assignee, title.slice(0, 200), body.body || body.description || null, due.value, "open", Number(body.position) || 0, now, now)
+        .bind(id, body.project_id, assignee, title.slice(0, 200), body.body || body.description || null, due.value, "open", Number(body.position) || 0, user.id, now, now)
         .run();
       await db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").bind(now, body.project_id).run();
       await writeAudit(db, { userId: user.id, action: "project.task_create", resourceType: "project", resourceId: body.project_id, meta: { task_id: id } });
@@ -586,12 +627,17 @@ export async function onRequest(context) {
       // Everyone needs current, non-viewer membership: owner/admin, or the assignee or creator while still a member.
       const member = await requireMember(db, task.project_id, user);
       if (!member || member.role === "viewer") return json({ error: "Not found" }, 404);
+      // Creator right: the durable created_by column; rows that predate it fall back to the (best-effort) audit row.
       if (!canManage(member) && task.assigned_user_id !== user.id) {
-        const created = await db
-          .prepare("SELECT 1 AS ok FROM audit_logs WHERE action = 'project.task_create' AND resource_id = ? AND user_id = ? AND meta_json LIKE ? LIMIT 1")
-          .bind(task.project_id, user.id, `%"task_id":${JSON.stringify(taskId)}%`)
-          .first();
-        if (!created) return json({ error: "Not found" }, 404);
+        let isCreator = task.created_by ? task.created_by === user.id : false;
+        if (!task.created_by) {
+          const created = await db
+            .prepare("SELECT 1 AS ok FROM audit_logs WHERE action = 'project.task_create' AND resource_id = ? AND user_id = ? AND meta_json LIKE ? LIMIT 1")
+            .bind(task.project_id, user.id, `%"task_id":${JSON.stringify(taskId)}%`)
+            .first();
+          isCreator = Boolean(created);
+        }
+        if (!isCreator) return json({ error: "Not found" }, 404);
       }
       await db.prepare("DELETE FROM project_tasks WHERE id = ?").bind(taskId).run();
       await writeAudit(db, { userId: user.id, action: "project.task_delete", resourceType: "project", resourceId: task.project_id, meta: { task_id: taskId } });

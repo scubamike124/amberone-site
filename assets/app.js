@@ -1,5 +1,19 @@
 /* AmberOne shared client helpers */
 window.AmberOne = {
+  /**
+   * Escape a value for HTML text AND attribute context (double- or single-quoted). Every dashboard
+   * template that interpolates server data (names, titles, emails, comments, files) into innerHTML
+   * must pass it through here. It does not use `this`, so `const esc = AmberOne.esc` is safe.
+   */
+  esc(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  },
+
   async api(path, options = {}) {
     const res = await fetch(path, {
       credentials: "same-origin",

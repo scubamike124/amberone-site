@@ -85,7 +85,7 @@
       async function loadMemories() {
         const { res, data } = await AmberOne.api("/api/memories");
         if (!res.ok) {
-          document.getElementById("memories-list").innerHTML = `<p class="empty-state">${data.error || "Could not load memories."}</p>`;
+          document.getElementById("memories-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load memories.")}</p>`;
           return;
         }
         const memories = data.memories || [];
@@ -94,12 +94,12 @@
               .map(
                 (m) => `<li class="list-item">
                   <div class="meta-col">
-                    <strong>${m.title}</strong>
-                    <span class="sub">${m.content}</span>
-                    <span class="sub">${m.kind} · importance ${m.importance} · ${m.source}</span>
+                    <strong>${AmberOne.esc(m.title)}</strong>
+                    <span class="sub">${AmberOne.esc(m.content)}</span>
+                    <span class="sub">${AmberOne.esc(m.kind)} · importance ${AmberOne.esc(m.importance)} · ${AmberOne.esc(m.source)}</span>
                   </div>
                   <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" data-delete="${m.id}">Delete</button>
+                    <button class="btn btn-ghost btn-sm" data-delete="${AmberOne.esc(m.id)}">Delete</button>
                   </div>
                 </li>`,
               )

@@ -46,7 +46,7 @@
         const { data } = await AmberOne.api("/api/appointments");
         const appts = Array.isArray(data) ? data : [];
         document.getElementById("list").innerHTML = appts.length
-          ? `<ul class="list">${appts.map((a) => `<li class="list-item"><div class="meta-col"><strong>${a.title}</strong><span class="sub">${a.starts_at || ""} · ${a.status}</span></div><button class="btn btn-ghost btn-sm" data-del="${a.id}">Remove</button></li>`).join("")}</ul>`
+          ? `<ul class="list">${appts.map((a) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(a.title)}</strong><span class="sub">${AmberOne.esc(a.starts_at || "")} · ${AmberOne.esc(a.status)}</span></div><button class="btn btn-ghost btn-sm" data-del="${AmberOne.esc(a.id)}">Remove</button></li>`).join("")}</ul>`
           : `<div class="empty-state"><strong>No data yet.</strong><div class="empty-hint">No appointments.</div></div>`;
         document.querySelectorAll("[data-del]").forEach((b) => {
           b.onclick = async () => { await AmberOne.api(`/api/appointments?id=${b.dataset.del}`, { method: "DELETE" }); load(); };

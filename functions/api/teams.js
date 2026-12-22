@@ -9,6 +9,7 @@ import {
   uid,
   writeAudit,
 } from "../_lib/core.js";
+import { normalizeBodyIds } from "../_lib/ids.js";
 
 const ROLES = new Set(["member", "admin"]);
 
@@ -87,6 +88,8 @@ export async function onRequest(context) {
 
   if (method === "PATCH") {
     const body = await request.json().catch(() => ({}));
+    const idError = normalizeBodyIds(body, ["team_id", "member_id"]);
+    if (idError) return json({ error: idError }, 400);
 
     if (body.action === "invite") {
       const owner = await db
@@ -96,7 +99,7 @@ export async function onRequest(context) {
       if (!owner) return json({ error: "Not found" }, 404);
       const email = normalizeEmail(body.email);
       if (!isValidEmail(email)) return json({ error: "A valid email address is required" }, 400);
-      const role = ROLES.has(String(body.role || "member")) ? String(body.role) : "member";
+      const role = ROLES.has(String(body.role || "member")) ? String(body.role || "member") : "member";
       const existing = await db
         .prepare(
           "SELECT id, status FROM team_members WHERE team_id = ? AND lower(invited_email) = lower(?) LIMIT 1",

@@ -121,7 +121,7 @@
         const data = await res.json().catch(() => ({}));
         const events = data.events || [];
         document.getElementById("shared-cal").innerHTML = events.length
-          ? `<ul class="list">${events.map((e) => `<li class="list-item"><div class="meta-col"><strong>${String(e.title || "").replace(/</g, "&lt;")}</strong><span class="sub">${new Date(e.starts_at).toLocaleString()}${e.location ? " · " + String(e.location).replace(/</g, "&lt;") : ""}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${events.map((e) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(e.title)}</strong><span class="sub">${new Date(e.starts_at).toLocaleString()}${e.location ? " · " + AmberOne.esc(e.location) : ""}</span></div></li>`).join("")}</ul>`
           : `<div class="empty-state"><strong>No shared events yet.</strong><div class="empty-hint">Create an event on Calendar and set privacy to Shared with family/team.</div></div>`;
       }
 
@@ -130,7 +130,7 @@
         const chores = await res.json().catch(() => []);
         const el = document.getElementById("chores-list");
         el.innerHTML = (chores || []).length
-          ? `<ul class="list">${chores.map((c) => `<li class="list-item"><div class="meta-col"><strong>${c.title}</strong></div><button class="btn btn-ghost btn-sm" data-done="${c.id}">Done</button></li>`).join("")}</ul>`
+          ? `<ul class="list">${chores.map((c) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(c.title)}</strong></div><button class="btn btn-ghost btn-sm" data-done="${AmberOne.esc(c.id)}">Done</button></li>`).join("")}</ul>`
           : `<div class="empty-state"><strong>No data yet.</strong><div class="empty-hint">No pending chores.</div></div>`;
         el.querySelectorAll("[data-done]").forEach((btn) => {
           btn.onclick = async () => {
@@ -144,7 +144,7 @@
         const res = await fetch(`/api/teams?action=members&team_id=${currentTeam.id}`, { credentials: "include" });
         const members = await res.json().catch(() => []);
         document.getElementById("members-preview").innerHTML = (members || []).length
-          ? `<ul class="list">${members.map((m) => `<li class="list-item"><div class="meta-col"><strong>${m.invited_email || m.user_id}</strong><span class="sub">${m.role} · ${m.status}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${members.map((m) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(m.invited_email || m.user_id)}</strong><span class="sub">${AmberOne.esc(m.role)} · ${AmberOne.esc(m.status)}</span></div></li>`).join("")}</ul>`
           : `<div class="empty-state"><strong>No data yet.</strong></div>`;
       }
 

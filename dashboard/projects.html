@@ -118,7 +118,7 @@
       if (!user) return;
       const banner = document.getElementById("banner");
       let currentId = null;
-      const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const esc = AmberOne.esc;
       const patch = (payload) => AmberOne.api("/api/projects", { method: "PATCH", body: JSON.stringify(payload) });
 
       async function loadDue() {
@@ -138,10 +138,10 @@
         if (!invites.length) { panel.style.display = "none"; return; }
         panel.style.display = "";
         document.getElementById("invites-list").innerHTML = `<ul class="list">${invites.map((i) =>
-          `<li class="list-item"><div class="meta-col"><strong>${i.project_name}</strong><span class="sub">${i.role}</span></div>
+          `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(i.project_name)}</strong><span class="sub">${AmberOne.esc(i.role)}</span></div>
             <div class="row-actions">
-              <button class="btn btn-primary btn-sm" data-accept="${i.id}">Accept</button>
-              <button class="btn btn-ghost btn-sm" data-reject="${i.id}">Decline</button>
+              <button class="btn btn-primary btn-sm" data-accept="${AmberOne.esc(i.id)}">Accept</button>
+              <button class="btn btn-ghost btn-sm" data-reject="${AmberOne.esc(i.id)}">Decline</button>
             </div></li>`).join("")}</ul>`;
         document.querySelectorAll("[data-accept]").forEach((btn) => {
           btn.onclick = async () => {
@@ -160,15 +160,15 @@
       async function loadProjects() {
         const { res, data } = await AmberOne.api("/api/projects");
         if (!res.ok) {
-          document.getElementById("project-list").innerHTML = `<p class="empty-state">${data.error || "Could not load projects."}</p>`;
+          document.getElementById("project-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load projects.")}</p>`;
           return;
         }
         const projects = data.projects || [];
         document.getElementById("project-list").innerHTML = projects.length
           ? `<ul class="list">${projects.map((p) =>
-              `<li class="list-item"><div class="meta-col"><strong>${String(p.name).replace(/</g,"&lt;")}</strong><span class="sub">${esc(p.deadline || p.status)}${p.deadline ? " · " + esc(p.status) : ""}</span></div>
+              `<li class="list-item"><div class="meta-col"><strong>${esc(p.name)}</strong><span class="sub">${esc(p.deadline || p.status)}${p.deadline ? " · " + esc(p.status) : ""}</span></div>
                 ${p.overdue ? '<span class="ao-status is-warn">overdue</span>' : ""}
-                <div class="row-actions"><button class="btn btn-ghost btn-sm" data-open="${p.id}">Open</button></div></li>`).join("")}</ul>`
+                <div class="row-actions"><button class="btn btn-ghost btn-sm" data-open="${AmberOne.esc(p.id)}">Open</button></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No projects yet. Create one above.</p>`;
         document.querySelectorAll("[data-open]").forEach((btn) => {
           btn.onclick = () => openProject(btn.dataset.open);
@@ -232,23 +232,23 @@
                 <div class="row-actions">
                   ${t.overdue ? '<span class="ao-status is-warn">overdue</span>' : ""}
                   ${canEdit ? `<select class="field" data-assign="${esc(t.id)}" style="margin:0;width:auto" aria-label="Assign task"><option value="">Unassigned</option>${active.map((m) => `<option value="${esc(m.user_id)}"${m.user_id === t.assigned_user_id ? " selected" : ""}>${esc(m.invited_email || m.user_id)}</option>`).join("")}</select>` : ""}
-                  ${t.status === "open" || t.status === "reopened" ? `<button class="btn btn-ghost btn-sm" data-done="${t.id}">Complete</button>` : `<button class="btn btn-ghost btn-sm" data-reopen="${t.id}">Reopen</button>`}
-                  <button class="btn btn-ghost btn-sm" data-deltask="${t.id}">Delete</button>
+                  ${t.status === "open" || t.status === "reopened" ? `<button class="btn btn-ghost btn-sm" data-done="${AmberOne.esc(t.id)}">Complete</button>` : `<button class="btn btn-ghost btn-sm" data-reopen="${AmberOne.esc(t.id)}">Reopen</button>`}
+                  <button class="btn btn-ghost btn-sm" data-deltask="${AmberOne.esc(t.id)}">Delete</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No tasks yet.</p>`;
         document.getElementById("files-list").innerHTML = (data.files || []).length
           ? `<ul class="list">${data.files.map((f) =>
-              `<li class="list-item"><div class="meta-col"><strong>${String(f.name).replace(/</g,"&lt;")}</strong><span class="sub">${f.size} bytes</span></div>
+              `<li class="list-item"><div class="meta-col"><strong>${esc(f.name)}</strong><span class="sub">${AmberOne.esc(f.size)} bytes</span></div>
                 <div class="row-actions">
-                  <a class="btn btn-ghost btn-sm" href="${f.url}">Download</a>
-                  <button class="btn btn-ghost btn-sm" data-delfile="${f.id}">Remove</button>
+                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(f.url)}">Download</a>
+                  <button class="btn btn-ghost btn-sm" data-delfile="${AmberOne.esc(f.id)}">Remove</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No files attached yet.</p>`;
         document.getElementById("comments-list").innerHTML = (data.comments || []).length
-          ? `<ul class="list">${data.comments.map((c) => `<li class="list-item"><div class="meta-col"><span class="sub">${String(c.body).replace(/</g,"&lt;")}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${data.comments.map((c) => `<li class="list-item"><div class="meta-col"><span class="sub">${esc(c.body)}</span></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No comments yet.</p>`;
         document.getElementById("messages-list").innerHTML = (data.messages || []).length
-          ? `<ul class="list">${data.messages.map((m) => `<li class="list-item"><div class="meta-col"><span class="sub">${String(m.body).replace(/</g,"&lt;")}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${data.messages.map((m) => `<li class="list-item"><div class="meta-col"><span class="sub">${esc(m.body)}</span></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No messages yet.</p>`;
 
         document.querySelectorAll("[data-assign]").forEach((sel) => {

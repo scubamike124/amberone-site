@@ -79,7 +79,7 @@
       async function loadReminders() {
         const { res, data } = await AmberOne.api("/api/reminders");
         if (!res.ok) {
-          document.getElementById("reminders-list").innerHTML = `<p class="empty-state">${data.error || "Could not load reminders."}</p>`;
+          document.getElementById("reminders-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load reminders.")}</p>`;
           return;
         }
         if ((data.dispatched || []).length) {
@@ -92,12 +92,12 @@
               .map(
                 (r) => `<li class="list-item">
                   <div class="meta-col">
-                    <strong>${String(r.title || "").replace(/</g, "&lt;")}</strong>
-                    <span class="sub">Due ${new Date(r.due_at).toLocaleString()} · ${r.status} · ${r.channel}${r.body ? " · " + String(r.body).replace(/</g, "&lt;") : ""}</span>
+                    <strong>${AmberOne.esc(r.title)}</strong>
+                    <span class="sub">Due ${new Date(r.due_at).toLocaleString()} · ${AmberOne.esc(r.status)} · ${AmberOne.esc(r.channel)}${r.body ? " · " + AmberOne.esc(r.body) : ""}</span>
                   </div>
                   <div class="row-actions">
-                    ${r.status === "pending" ? `<button class="btn btn-ghost btn-sm" data-complete="${r.id}">Done</button>` : ""}
-                    <button class="btn btn-ghost btn-sm" data-delete="${r.id}">Delete</button>
+                    ${r.status === "pending" ? `<button class="btn btn-ghost btn-sm" data-complete="${AmberOne.esc(r.id)}">Done</button>` : ""}
+                    <button class="btn btn-ghost btn-sm" data-delete="${AmberOne.esc(r.id)}">Delete</button>
                   </div>
                 </li>`,
               )

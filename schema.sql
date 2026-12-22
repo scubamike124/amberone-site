@@ -365,6 +365,7 @@ CREATE TABLE IF NOT EXISTS project_tasks (
   due_at TEXT,
   status TEXT NOT NULL DEFAULT 'open',
   position INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

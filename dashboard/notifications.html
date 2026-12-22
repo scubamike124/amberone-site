@@ -53,7 +53,7 @@
       async function load() {
         const { res, data } = await AmberOne.api("/api/notifications");
         if (!res.ok) {
-          document.getElementById("notif-list").innerHTML = `<p class="empty-state">${data.error || "Could not load notifications."}</p>`;
+          document.getElementById("notif-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load notifications.")}</p>`;
           return;
         }
         const items = data.notifications || [];
@@ -62,11 +62,11 @@
               .map(
                 (n) => `<li class="list-item ${n.read_at ? "is-read" : "is-unread"}">
                   <div class="meta-col">
-                    <strong>${n.title}</strong>
-                    <span class="sub">${n.body || ""}</span>
+                    <strong>${AmberOne.esc(n.title)}</strong>
+                    <span class="sub">${AmberOne.esc(n.body || "")}</span>
                     <span class="sub">${new Date(n.created_at).toLocaleString()}</span>
                   </div>
-                  ${n.read_at ? "" : `<div class="row-actions"><button class="btn btn-ghost btn-sm" data-read="${n.id}">Mark read</button></div>`}
+                  ${n.read_at ? "" : `<div class="row-actions"><button class="btn btn-ghost btn-sm" data-read="${AmberOne.esc(n.id)}">Mark read</button></div>`}
                 </li>`,
               )
               .join("")}</ul>`

@@ -1,3 +1,5 @@
+import { loadDueTasks } from "./project-due.js";
+
 /**
  * Daily briefing / evening recap helpers.
  * Weather uses free Open-Meteo (no API key) when lat/lon or city is available.
@@ -142,7 +144,7 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
   const bounds = localDayBounds(dayKey, timeZone);
   const nowIso = new Date().toISOString();
 
-  const [events, pendingReminders, unreadNotifications, memories, openListItems, recentNotes, projectTasks] = await Promise.all([
+  const [events, pendingReminders, unreadNotifications, memories, openListItems, recentNotes, projectDue] = await Promise.all([
     db
       .prepare(
         "SELECT id, title, starts_at, ends_at, all_day, location FROM calendar_events WHERE user_id = ? AND starts_at >= ? AND starts_at < ? ORDER BY starts_at ASC LIMIT 20",
@@ -175,19 +177,8 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
       .bind(user.id)
       .all(),
     // Project tasks assigned to this user that are overdue or due within 3 days (active projects only).
-    db
-      .prepare(
-        `SELECT t.title, t.due_at, p.name AS project_name
-         FROM project_tasks t
-         JOIN projects p ON p.id = t.project_id AND p.status IN ('active', 'on_hold')
-         JOIN project_members pm ON pm.project_id = t.project_id AND pm.user_id = ? AND pm.status = 'active'
-         WHERE t.assigned_user_id = ? AND t.status != 'done' AND t.due_at IS NOT NULL
-           AND (CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END) <= ?
-         ORDER BY (CASE WHEN length(t.due_at) = 10 THEN t.due_at || 'T23:59:59.999Z' ELSE t.due_at END) ASC LIMIT 8`,
-      )
-      .bind(user.id, user.id, new Date(Date.now() + 3 * 86400000).toISOString())
-      .all()
-      .catch(() => ({ results: [] })),
+    // The range is computed in JS (loadDueTasks), not SQL string comparison, so legacy due formats are read correctly.
+    loadDueTasks(db, user.id, { horizonMs: Date.now() + 3 * 86400000, limit: 8 }).catch(() => ({ tasks: [], needsValidDue: [] })),
   ]);
 
   return {
@@ -202,7 +193,8 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
     memories: memories.results || [],
     openListItems: openListItems.results || [],
     recentNotes: recentNotes.results || [],
-    projectTasks: projectTasks.results || [],
+    projectTasks: (projectDue.tasks || []).map((t) => ({ title: t.title, due_at: t.due_at, project_name: t.project_name })),
+    projectTasksNeedingDate: (projectDue.needsValidDue || []).map((t) => ({ title: t.title, project_name: t.project_name })),
     weather: weather || null,
     window: bounds,
   };
@@ -275,6 +267,11 @@ export function buildTemplateSummary(ctx) {
     );
   }
 
+  if ((ctx.projectTasksNeedingDate || []).length) {
+    const n = ctx.projectTasksNeedingDate.length;
+    lines.push(`${n} assigned project task${n === 1 ? " needs" : "s need"} a valid due date: ${ctx.projectTasksNeedingDate.slice(0, 3).map((t) => t.title).join("; ")}.`);
+  }
+
   if (ctx.openListItems.length) {
     lines.push(
       `Open list items: ${ctx.openListItems
@@ -307,6 +304,7 @@ export async function polishWithOpenAI(apiKey, ctx, template) {
     events: ctx.events.map((e) => ({ title: e.title, starts_at: e.starts_at, location: e.location, all_day: e.all_day })),
     reminders: ctx.reminders.map((r) => ({ title: r.title, due_at: r.due_at })),
     projectTasks: (ctx.projectTasks || []).map((t) => ({ title: t.title, project: t.project_name, due_at: t.due_at })),
+    projectTasksNeedingDate: (ctx.projectTasksNeedingDate || []).map((t) => ({ title: t.title, project: t.project_name })),
     openListItems: ctx.openListItems.slice(0, 8),
     notifications: ctx.notifications.map((n) => n.title),
     memories: ctx.memories.map((m) => `${m.title}: ${m.content}`),

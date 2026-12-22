@@ -58,16 +58,16 @@
               ? "File storage is still connecting. Wait a moment and refresh."
               : data.error || "Could not load files.";
           AmberOne.showBanner(banner, msg, "err");
-          document.getElementById("file-list").innerHTML = `<p class="empty-state">${msg}</p>`;
+          document.getElementById("file-list").innerHTML = `<p class="empty-state">${AmberOne.esc(msg)}</p>`;
           return;
         }
         const files = data.files || [];
         document.getElementById("file-list").innerHTML = files.length
           ? `<ul class="list">${files.map((f) =>
-              `<li class="list-item"><div class="meta-col"><strong>${String(f.name).replace(/</g,"&lt;")}</strong><span class="sub">${f.content_type || ""} · ${f.size} bytes</span></div>
+              `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(f.name)}</strong><span class="sub">${AmberOne.esc(f.content_type || "")} · ${AmberOne.esc(f.size)} bytes</span></div>
                 <div class="row-actions">
-                  <a class="btn btn-ghost btn-sm" href="${f.url}">Download</a>
-                  <button class="btn btn-ghost btn-sm" data-del="${f.id}">Remove</button>
+                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(f.url)}">Download</a>
+                  <button class="btn btn-ghost btn-sm" data-del="${AmberOne.esc(f.id)}">Remove</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No files yet.</p>`;
         document.querySelectorAll("[data-del]").forEach((btn) => {

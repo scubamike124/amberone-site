@@ -46,7 +46,7 @@
         const { data } = await AmberOne.api("/api/crm");
         const contacts = Array.isArray(data) ? data : [];
         document.getElementById("list").innerHTML = contacts.length
-          ? `<ul class="list">${contacts.map((c) => `<li class="list-item"><div class="meta-col"><strong>${c.name}</strong><span class="sub">${c.email || ""} ${c.company || ""}</span></div><button class="btn btn-ghost btn-sm" data-del="${c.id}">Remove</button></li>`).join("")}</ul>`
+          ? `<ul class="list">${contacts.map((c) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(c.name)}</strong><span class="sub">${AmberOne.esc(c.email || "")} ${AmberOne.esc(c.company || "")}</span></div><button class="btn btn-ghost btn-sm" data-del="${AmberOne.esc(c.id)}">Remove</button></li>`).join("")}</ul>`
           : `<div class="empty-state"><strong>No data yet.</strong><div class="empty-hint">No customers yet.</div></div>`;
         document.querySelectorAll("[data-del]").forEach((b) => {
           b.onclick = async () => { await AmberOne.api(`/api/crm?id=${b.dataset.del}`, { method: "DELETE" }); load(); };
