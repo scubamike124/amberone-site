@@ -1,5 +1,7 @@
 import {
 
+  PASSWORD_MIN_LENGTH,
+
   createSession,
 
   hashPassword,
@@ -64,7 +66,7 @@ export async function onRequestPost(context) {
 
     if (!email || !email.includes("@")) return json({ error: "Valid email required" }, 400);
 
-    if (password.length < 8) return json({ error: "Password must be at least 8 characters" }, 400);
+    if (password.length < PASSWORD_MIN_LENGTH) return json({ error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` }, 400);
 
 
 
