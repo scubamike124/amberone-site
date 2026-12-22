@@ -5,6 +5,7 @@ import path from "node:path";
 import { schemaSql } from "../scripts/gen-schema.mjs";
 import { SCHEMA_STATEMENTS } from "../functions/_lib/schema.js";
 import { newDb, addUser, call, req } from "./helpers.mjs";
+import * as calendar from "../functions/api/calendar.js";
 import * as teams from "../functions/api/teams.js";
 import * as notifications from "../functions/api/notifications.js";
 import * as health from "../functions/api/health.js";
@@ -26,6 +27,25 @@ test("every statement applies cleanly to an empty database, twice (idempotent)",
   for (const s of SCHEMA_STATEMENTS) await db.prepare(s).run();
   const tables = db.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => r.name).sort();
   assert.deepEqual(tables, ["audit_logs", "calendar_events", "connected_accounts", "migration_log", "notifications", "oauth_states", "password_resets", "reminder_attempts", "reminders", "sessions", "talk_usage", "team_members", "teams", "users"]);
+});
+
+test("schema: legacy_values_json exists on events and reminders, starts_at/due_at are nullable only for migration, native rows leave it NULL", async () => {
+  const db = await newDb();
+  const col = (t, c) => db.rows(`PRAGMA table_info(${t})`).find((x) => x.name === c);
+  assert.ok(col("calendar_events", "legacy_values_json") && col("reminders", "legacy_values_json"));
+  assert.equal(col("calendar_events", "legacy_values_json").notnull, 0);
+  assert.equal(col("calendar_events", "starts_at").notnull, 0);
+  assert.equal(col("reminders", "due_at").notnull, 0);
+  assert.ok(SCHEMA_STATEMENTS.join("\n").includes("legacy_values_json TEXT"));
+  assert.match(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"), /legacy_values_json TEXT/);
+  // the API still demands a real value, and stores it canonically with no legacy payload
+  const u = await addUser(db);
+  const bad = await call(calendar.onRequestPost, db, req("/api/calendar", { method: "POST", cookie: u.cookie, body: { title: "x", starts_at: "not a date" } }));
+  assert.equal(bad.status, 400);
+  const ok = await call(calendar.onRequestPost, db, req("/api/calendar", { method: "POST", cookie: u.cookie, body: { title: "x", starts_at: "2027-01-10T10:00:00-08:00" } }));
+  assert.equal(ok.status, 201);
+  const stored = db.rows("SELECT starts_at, legacy_values_json FROM calendar_events")[0];
+  assert.deepEqual([stored.starts_at, stored.legacy_values_json], ["2027-01-10T18:00:00.000Z", null]);
 });
 
 test("column parity: every AmberOne calendar, reminder, team and connection column exists here", { skip: !existsSync(path.join(root, "../functions/_lib/core.js")) }, async () => {

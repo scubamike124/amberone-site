@@ -9,7 +9,8 @@
  */
 import { createNotification, nowIso, uid, writeAudit } from "./core.js";
 import { userIsTeamMember } from "./team-gate.js";
-import { RECURRENCE_KINDS, expandOccurrences, isValidTimeZone, nextOccurrence, zonedToUtc } from "./recurrence.js";
+import { RECURRENCE_KINDS, expandOccurrences, isValidTimeZone, nextOccurrence } from "./recurrence.js";
+import { canonicalInstant, normalizeUntil } from "./timestamps.js";
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -54,34 +55,14 @@ function normalizeTimezone(tz) {
  * strings; a raw "…-08:00" or date-only value would sort wrongly. Throws 400 for something that is not a date-time.
  */
 export function toIsoInstant(value, field = "timestamp") {
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) throw new HttpError(400, `${field} must be a valid date-time`);
-  return new Date(ms).toISOString();
+  const iso = canonicalInstant(value);
+  if (!iso) throw new HttpError(400, `${field} must be a valid date-time`);
+  return iso;
 }
 
 /** Like toIsoInstant, but empty means "none" (null). */
 function optionalIsoInstant(value, field) {
   return value === undefined || value === null || value === "" ? null : toIsoInstant(value, field);
-}
-
-/**
- * `recurrence_until` is inclusive. A date-only value ("2027-03-03") means the whole of that day, so it becomes the last
- * millisecond of that day in the event's timezone (UTC when it has none). A full date-time is taken exactly.
- */
-function normalizeUntil(value, timeZone = null) {
-  if (!value) return null;
-  const text = String(value).trim();
-  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (dateOnly) {
-    const [y, mo, d] = [Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3])];
-    if (!Number.isFinite(Date.parse(text))) return null;
-    const next = new Date(Date.UTC(y, mo - 1, d + 1));
-    const startOfNextDay = { y: next.getUTCFullYear(), mo: next.getUTCMonth() + 1, d: next.getUTCDate(), h: 0, mi: 0, s: 0 };
-    const ms = timeZone ? zonedToUtc(startOfNextDay, timeZone) : Date.UTC(startOfNextDay.y, startOfNextDay.mo - 1, startOfNextDay.d);
-    return new Date(ms - 1).toISOString();
-  }
-  const ms = Date.parse(text);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
 export async function loadEvent(db, id) {

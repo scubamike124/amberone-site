@@ -4,6 +4,10 @@
  * Column names and types match the AmberOne tables they were extracted from (amberone-site
  * schema.sql / ensureSchema @ c222800) so a verified copy can be loaded row-for-row. Only
  * calendar-product tables exist here: no billing columns, no social, CRM, notes, files or projects.
+ * Timestamps are UTC ISO instants (functions/_lib/timestamps.js). `starts_at` and `due_at` are nullable ONLY so the
+ * AmberOne migration can keep a row whose original value was not a date-time (NULL never matches a time window or the
+ * reminder cron; the original text is in `legacy_values_json`, which is NULL for every natively created row). The API
+ * still requires both on create.
  * `schema.sql` is generated from this list (npm run schema) and a test fails if they drift.
  */
 export const SCHEMA_STATEMENTS = [
@@ -57,7 +61,7 @@ export const SCHEMA_STATEMENTS = [
   title TEXT NOT NULL DEFAULT '',
   description TEXT,
   location TEXT,
-  starts_at TEXT NOT NULL,
+  starts_at TEXT,
   ends_at TEXT,
   all_day INTEGER NOT NULL DEFAULT 0,
   recurrence TEXT,
@@ -70,21 +74,23 @@ export const SCHEMA_STATEMENTS = [
   external_id TEXT,
   external_source TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  legacy_values_json TEXT
 )`,
   `CREATE TABLE IF NOT EXISTS reminders (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL DEFAULT '',
   body TEXT,
-  due_at TEXT NOT NULL,
+  due_at TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   channel TEXT NOT NULL DEFAULT 'app',
   notify_email TEXT,
   calendar_event_id TEXT REFERENCES calendar_events(id) ON DELETE SET NULL,
   sent_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  legacy_values_json TEXT
 )`,
   `CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,

@@ -105,7 +105,8 @@ test("end to end: AmberOne data for opted-in customers is moved intact and verif
   assert.equal(t.reminders.length, 3);
 
   // verification passes on the real result and fails on any tampering
-  assert.deepEqual(verifyAgainstTarget(report, t), { ok: true, problems: [] });
+  const verified = verifyAgainstTarget(report, t);
+  assert.deepEqual([verified.ok, verified.problems, verified.time.counts.unparseable, verified.time.counts.naive_assumed_utc], [true, [], 0, 0]);
   target.exec("UPDATE calendar_events SET title = 'edited' WHERE id = 'e3'");
   assert.match(verifyAgainstTarget(report, exportAll(target)).problems[0], /calendar_events: row count matches but checksum differs/);
   target.exec("DELETE FROM reminders WHERE id = 'r2'");

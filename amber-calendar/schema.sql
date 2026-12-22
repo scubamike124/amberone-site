@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS calendar_events (
   title TEXT NOT NULL DEFAULT '',
   description TEXT,
   location TEXT,
-  starts_at TEXT NOT NULL,
+  starts_at TEXT,
   ends_at TEXT,
   all_day INTEGER NOT NULL DEFAULT 0,
   recurrence TEXT,
@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS calendar_events (
   external_id TEXT,
   external_source TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  legacy_values_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS reminders (
@@ -77,14 +78,15 @@ CREATE TABLE IF NOT EXISTS reminders (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL DEFAULT '',
   body TEXT,
-  due_at TEXT NOT NULL,
+  due_at TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   channel TEXT NOT NULL DEFAULT 'app',
   notify_email TEXT,
   calendar_event_id TEXT REFERENCES calendar_events(id) ON DELETE SET NULL,
   sent_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  legacy_values_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
