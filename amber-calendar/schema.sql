@@ -220,6 +220,10 @@ CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(user_id, due_at, statu
 
 CREATE INDEX IF NOT EXISTS idx_reminders_pending_due ON reminders(status, due_at);
 
+CREATE INDEX IF NOT EXISTS idx_reminders_event ON reminders(calendar_event_id);
+
+CREATE INDEX IF NOT EXISTS idx_team_members_invited ON team_members(lower(invited_email));
+
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at);
 
 CREATE INDEX IF NOT EXISTS idx_connected_accounts_user ON connected_accounts(user_id);

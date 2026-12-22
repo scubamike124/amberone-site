@@ -23,6 +23,13 @@ npx wrangler d1 execute amber-calendar --local --file=./schema.sql
 npx wrangler pages dev public --d1=DB=amber-calendar --local --binding TOKEN_ENCRYPTION_KEY=any-local-value-16+
 ```
 
+## Deploy
+
+[docs/DEPLOY.md](docs/DEPLOY.md) is the exact unattended procedure for an authorized Cloudflare token. Offline checks: `npm run preflight`
+(bundle, schema, indexes, headers/CSP, cron, secrets), `npm run rehearse` (AmberOne to Amber Calendar migration against a real local D1),
+and after deploying `node scripts/smoke-live.mjs <base-url>`. After editing an inline `<script>` in `public/*.html` run `npm run csp`
+(the Content-Security-Policy in `public/_headers` pins each inline script by hash).
+
 ## Configuration (names only; values come from Amber Vault, never from this repo)
 
 `TOKEN_ENCRYPTION_KEY`, `CRON_SECRET_HASH` (SHA-256 of the cron secret), `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`,

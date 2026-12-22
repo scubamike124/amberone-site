@@ -202,6 +202,10 @@ export const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders(user_id)",
   "CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(user_id, due_at, status)",
   "CREATE INDEX IF NOT EXISTS idx_reminders_pending_due ON reminders(status, due_at)",
+  // reminders.calendar_event_id is ON DELETE SET NULL: without this index every event delete scans the whole reminders table.
+  "CREATE INDEX IF NOT EXISTS idx_reminders_event ON reminders(calendar_event_id)",
+  // GET /api/teams?action=invites matches lower(invited_email); without an expression index it scans every team member row.
+  "CREATE INDEX IF NOT EXISTS idx_team_members_invited ON team_members(lower(invited_email))",
   "CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at)",
   "CREATE INDEX IF NOT EXISTS idx_connected_accounts_user ON connected_accounts(user_id)",
   "CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id, created_at)",

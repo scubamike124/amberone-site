@@ -7,6 +7,10 @@
   "scripts": {
     "schema": "node scripts/gen-schema.mjs",
     "test": "node --no-warnings --test test/*.test.mjs",
+    "preflight": "node --no-warnings scripts/preflight.mjs",
+    "csp": "node scripts/csp.mjs --write",
+    "rehearse": "node --no-warnings scripts/rehearse-migration.mjs",
+    "smoke": "node scripts/smoke-live.mjs",
     "dev": "wrangler pages dev public --d1=DB=amber-calendar --local --port 8789",
     "db:migrate:local": "wrangler d1 execute amber-calendar --local --file=./schema.sql",
     "db:migrate:remote": "wrangler d1 execute amber-calendar --remote --file=./schema.sql"
