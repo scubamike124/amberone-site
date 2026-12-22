@@ -16,6 +16,8 @@ import {
 
   ensureSchema,
 
+  writeAudit,
+
 } from "../../_lib/core.js";
 import { allowForgotAttempt } from "../../_lib/rate-limit.js";
 
@@ -144,6 +146,9 @@ export async function onRequestPost(context) {
       )
       .run();
     if (inserted?.meta?.changes !== 1) return json(GENERIC_REPLY);
+    // Only the newest link works: any earlier unused link for this account is withdrawn now that a new one exists.
+    await db.prepare("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND id != ? AND used_at IS NULL").bind(created, user.id, id).run();
+    await writeAudit(db, { userId: user.id, action: "auth.reset_requested", resourceType: "password_reset", resourceId: id });
 
 
 
@@ -252,7 +257,7 @@ export async function onRequestPost(context) {
     // Detail used to be returned to the caller. This endpoint is deliberately
     // vague about whether an address exists; leaking the raw error undoes that
     // care as soon as anything throws. Logged instead.
-    console.error("forgot-password failed", err);
+    console.error("forgot-password failed", String(err?.message || "error").slice(0, 200));
 
     return json({ error: "Forgot password failed" }, 500);
 

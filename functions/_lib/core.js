@@ -40,6 +40,27 @@ export function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+/** The minimum password length, shared by signup and reset-password so a reset can never set a weaker one. */
+export const PASSWORD_MIN_LENGTH = 8;
+
+/**
+ * A redirect target that is safe to send in a Location header: a same-origin path only. Anything else (absolute or
+ * protocol-relative URLs, backslashes, whitespace or control characters that browsers strip or re-interpret, e.g.
+ * "/\t/evil.example", other schemes) gives `fallback`.
+ */
+export function safeNextPath(value, fallback = "/dashboard/connections") {
+  const raw = typeof value === "string" ? value : "";
+  if (!raw || raw.length > 512) return fallback;
+  if (!/^\/(?![\/\\])[^\x00-\x20\x7f]*$/.test(raw)) return fallback;
+  try {
+    const probe = new URL(raw, "https://same-origin.invalid");
+    if (probe.origin !== "https://same-origin.invalid") return fallback;
+  } catch {
+    return fallback;
+  }
+  return raw;
+}
+
 export function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }

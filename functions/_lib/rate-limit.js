@@ -187,12 +187,45 @@ export async function allowForgotAttempt(db, request, email, now = Date.now()) {
   return pairOk && ipOk;
 }
 
+/** Failed redemptions of ONE token value (by hash prefix) from one address per window. */
+export const TOKEN_PAIR_LIMIT = 5;
+/** Failed redemptions of any token from one address per window. */
+export const TOKEN_IP_LIMIT = 20;
+
+/**
+ * Limiter for endpoints that redeem a secret token or secret (reset-password, magic-login, the assist secret): guessing is
+ * capped per (token-hash prefix, address) and per address. Both buckets are charged BEFORE any lookup or password work and
+ * given back by release() after a SUCCESS, so only failures count and a guesser cannot probe one limit without spending the
+ * other. Keyed on the caller's own address, so a stranger cannot lock the real owner out. Only a short hash prefix of the
+ * token is used in the bucket name, never the token. Returns { allowed, release }.
+ */
+export async function beginTokenAttempt(db, request, action, token, now = Date.now()) {
+  const ip = clientIp(request);
+  const prefix = (await sha256Hex(`${action}-token:${String(token ?? "")}`)).slice(0, 16);
+  const pairBucket = `${action}:tokpair:${prefix}:${ip}`;
+  const ipBucket = `${action}:tokip:${ip}`;
+  const pairOk = await takeAttempt(db, pairBucket, { limit: TOKEN_PAIR_LIMIT, now });
+  const ipOk = await takeAttempt(db, ipBucket, { limit: TOKEN_IP_LIMIT, now });
+  if (!pairOk || !ipOk) {
+    if (pairOk) await refundAttempt(db, pairBucket, now);
+    if (ipOk) await refundAttempt(db, ipBucket, now);
+    return { allowed: false, release: async () => {} };
+  }
+  return {
+    allowed: true,
+    release: async () => {
+      await refundAttempt(db, pairBucket, now);
+      await refundAttempt(db, ipBucket, now);
+    },
+  };
+}
+
 export const RATE_LIMITED_MESSAGE = "Too many attempts. Please wait a few minutes and try again.";
 export const retryAfterSeconds = (now = Date.now()) => String(Math.ceil((AUTH_WINDOW_MS - (now % AUTH_WINDOW_MS)) / 1000));
 
 /**
  * Bounded cleanup of the limiter's own bookkeeping, called ONLY from the cron run (never from a customer request): counter
- * rows older than four windows, and password_resets older than 7 days (reset links expire after one hour). Each statement
+ * rows older than four windows, and password_resets and magic_logins older than 7 days (reset links expire after one hour, magic links after 15 minutes). Each statement
  * deletes at most `batch` rows, so a call is cheap and a backlog drains over successive calls. Never throws.
  */
 export async function pruneAuthBookkeeping(db, { now = Date.now(), batch = 200 } = {}) {
@@ -201,6 +234,8 @@ export async function pruneAuthBookkeeping(db, { now = Date.now(), batch = 200 }
   const statements = [
     ["DELETE FROM auth_attempts WHERE rowid IN (SELECT rowid FROM auth_attempts WHERE window_start < ? LIMIT ?)", [windowStart - AUTH_WINDOW_MS * 4, batch]],
     ["DELETE FROM password_resets WHERE id IN (SELECT id FROM password_resets WHERE created_at < ? LIMIT ?)", [resetCutoff, batch]],
+    // magic_logins is created on first use, so it may not exist yet
+    ["DELETE FROM magic_logins WHERE id IN (SELECT id FROM magic_logins WHERE created_at < ? LIMIT ?)", [resetCutoff, batch]],
   ];
   let removed = 0;
   for (const [sql, binds] of statements) {
@@ -208,6 +243,7 @@ export async function pruneAuthBookkeeping(db, { now = Date.now(), batch = 200 }
       const res = await db.prepare(sql).bind(...binds).run();
       removed += Number(res?.meta?.changes || 0);
     } catch (err) {
+      if (/no such table/i.test(String(err?.message))) continue;
       console.error("auth bookkeeping prune failed", err);
     }
   }
