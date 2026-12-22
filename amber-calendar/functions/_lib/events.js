@@ -197,6 +197,31 @@ export async function syncEventReminder(db, user, event, remindMinutes, { afterO
   return id;
 }
 
+// Two index-friendly legs instead of one OR over the whole table: (1) the customer's own events (idx_calendar_events_starts),
+// (2) other people's shared events of families the customer actively belongs to (idx_calendar_events_team). A single
+// `user_id = ? OR EXISTS (...)` predicate made SQLite scan every customer's events on every list request. The unary `+` in the
+// second leg stops SQLite splitting the time window into an OR of full scans, so it searches idx_calendar_events_team instead.
+const LIST_COLUMNS = `e.id, e.user_id, e.title, e.description, e.location, e.starts_at, e.ends_at, e.all_day,
+            e.recurrence, e.recurrence_until, e.timezone, e.remind_minutes, e.attendees, e.visibility, e.team_id,
+            e.external_id, e.external_source, e.created_at, e.updated_at`;
+const inWindow = (col = "") => `(
+         (${col}e.recurrence IS NULL AND ${col}e.starts_at >= ? AND ${col}e.starts_at <= ?)
+         OR (${col}e.recurrence IS NOT NULL AND ${col}e.starts_at <= ? AND (${col}e.recurrence_until IS NULL OR ${col}e.recurrence_until >= ?))
+       )`;
+/** The list query (exported so scripts/preflight.mjs can EXPLAIN the real statement). Binds: user, from, to, to, from, user, user, from, to, to, from. */
+export const LIST_EVENTS_SQL = `SELECT ${LIST_COLUMNS}
+       FROM calendar_events e
+       WHERE e.user_id = ? AND ${inWindow()}
+       UNION ALL
+       SELECT ${LIST_COLUMNS}
+       FROM calendar_events e
+       WHERE e.user_id <> ?
+         AND COALESCE(e.visibility, 'private') = 'shared'
+         AND e.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ? AND tm.status = 'active')
+         AND ${inWindow("+")}
+       ORDER BY starts_at ASC, id ASC
+       LIMIT 2000`;
+
 /**
  * Events visible to `user` that have an occurrence in [from, to]: their own plus shared events of
  * families they actively belong to. Repeating events are expanded into occurrences.
@@ -212,30 +237,8 @@ export async function listEvents(db, user, { from, to, limit = 200, scope = null
   const toIso = new Date(toMs).toISOString();
   const cap = Math.min(500, Math.max(1, Number(limit) || 200));
   const rows = await db
-    .prepare(
-      `SELECT e.id, e.user_id, e.title, e.description, e.location, e.starts_at, e.ends_at, e.all_day,
-              e.recurrence, e.recurrence_until, e.timezone, e.remind_minutes, e.attendees, e.visibility, e.team_id,
-              e.external_id, e.external_source, e.created_at, e.updated_at
-       FROM calendar_events e
-       WHERE (
-           (e.recurrence IS NULL AND e.starts_at >= ? AND e.starts_at <= ?)
-           OR (e.recurrence IS NOT NULL AND e.starts_at <= ? AND (e.recurrence_until IS NULL OR e.recurrence_until >= ?))
-         )
-         AND (
-           e.user_id = ?
-           OR (
-             COALESCE(e.visibility, 'private') = 'shared'
-             AND e.team_id IS NOT NULL
-             AND EXISTS (
-               SELECT 1 FROM team_members tm
-               WHERE tm.team_id = e.team_id AND tm.user_id = ? AND tm.status = 'active'
-             )
-           )
-         )
-       ORDER BY e.starts_at ASC
-       LIMIT 2000`,
-    )
-    .bind(fromIso, toIso, toIso, fromIso, user.id, user.id)
+    .prepare(LIST_EVENTS_SQL)
+    .bind(user.id, fromIso, toIso, toIso, fromIso, user.id, user.id, fromIso, toIso, toIso, fromIso)
     .all();
   let events = [];
   for (const row of rows.results || []) events.push(...expandOccurrences(row, fromMs, toMs, { max: cap }));

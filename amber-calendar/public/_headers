@@ -1,7 +1,8 @@
 /*
   X-Content-Type-Options: nosniff
-  X-Frame-Options: SAMEORIGIN
+  X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000
-  Content-Security-Policy: frame-ancestors 'self'; object-src 'none'; base-uri 'self'
+  Cross-Origin-Opener-Policy: same-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-J04rtL+hJr424rGMyEL4jfvksXt3YwFMT9q9pxo1/lQ=' 'sha256-NJqsXnj88+h20aCEVpKDjM+j5xhgR8omiJsL5dITISM=' 'sha256-Yc71NTV1GIR4kWfO0oYKAYp5g7ceS9XxYZqcvNkfOco=' 'sha256-qbt4GRSwA2F8k0Tbk6fNJDhwM22TE9G4LkmqVpC7PFI=' 'sha256-LY/3iaQDBtxKlcQZb6OhwCuTqPgd6CDQa5fa6PQsxbI='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'
