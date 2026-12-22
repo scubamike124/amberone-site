@@ -170,6 +170,9 @@ export async function dispatchDueReminders(db, env, user = null, { limit = 25 } 
   return dispatched;
 }
 
+/** True for an absent value or a string; reminders only take text for title and body. */
+const optionalText = (v) => v === undefined || v === null || typeof v === "string";
+
 export async function onRequestGet(context) {
   const db = context.env.DB;
   if (!db) return json({ error: "Database not configured" }, 503);
@@ -204,6 +207,7 @@ export async function onRequestPost(context) {
   if (!user) return json({ error: "Unauthorized" }, 401);
 
   const body = await readJson(context.request);
+  if (!optionalText(body.title) || !optionalText(body.body)) return json({ error: "title and body must be text" }, 400);
   const title = String(body.title || "").trim();
   const dueAt = body.due_at || body.dueAt;
   if (!title || !dueAt) return json({ error: "title and due_at are required" }, 400);
@@ -239,7 +243,7 @@ export async function onRequestPost(context) {
       id,
       user.id,
       title.slice(0, 200),
-      body.body || null,
+      String(body.body || "").slice(0, 10_000) || null,
       dueIso,
       channel,
       channel === "email" ? user.email : null,
@@ -271,6 +275,7 @@ export async function onRequestPatch(context) {
   const existing = await db.prepare("SELECT * FROM reminders WHERE id = ? AND user_id = ?").bind(id, user.id).first();
   if (!existing) return json({ error: "Reminder not found" }, 404);
 
+  if (!optionalText(body.title) || !optionalText(body.body)) return json({ error: "title and body must be text" }, 400);
   let status = existing.status;
   if (body.complete) status = "completed";
   else if (body.reopen) status = "pending";
@@ -281,7 +286,7 @@ export async function onRequestPatch(context) {
 
   const ts = nowIso();
   const title = body.title !== undefined ? String(body.title).slice(0, 200) : existing.title;
-  const reminderBody = body.body !== undefined ? body.body : existing.body;
+  const reminderBody = body.body !== undefined ? String(body.body ?? "").slice(0, 10_000) || null : existing.body;
   // A migrated reminder whose time could not be read has a NULL due_at. It can still be completed, renamed or deleted
   // without inventing a time; it only needs a real one to be put back to pending.
   let dueAt;

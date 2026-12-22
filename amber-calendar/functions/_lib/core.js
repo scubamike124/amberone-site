@@ -59,7 +59,9 @@ export function uid(prefix = "id") {
 
 export async function readJson(request) {
   try {
-    return await request.json();
+    const body = await request.json();
+    // Only a JSON object is a request body. null, an array or a bare scalar would make every `body.x` read throw.
+    return body !== null && typeof body === "object" && !Array.isArray(body) ? body : {};
   } catch {
     return {};
   }
@@ -71,7 +73,14 @@ export function getCookie(request, name) {
   for (const part of parts) {
     const i = part.indexOf("=");
     if (i === -1) continue;
-    if (part.slice(0, i) === name) return decodeURIComponent(part.slice(i + 1));
+    if (part.slice(0, i) === name) {
+      // A malformed escape (ac_session=%E0%A4%A) must read as "no cookie", not throw out of every authenticated endpoint.
+      try {
+        return decodeURIComponent(part.slice(i + 1));
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }

@@ -399,15 +399,15 @@ test("defect 7: ?next= only accepts a single-slash same-site path (no //, backsl
 const ipHeaders = (ip) => ({ "CF-Connecting-IP": ip });
 const attempt = (db, handler, ip, body, url = "/api/auth/login", env = {}) => call(handler, db, req(url, { method: "POST", body, headers: ipHeaders(ip) }), env);
 
-test("defect 8: login is rate limited per email and per IP, generically, before any password work", async () => {
+test("defect 8: login is rate limited per (email, address) and per address, generically, before any password work (third review: other addresses cannot lock the owner out)", async () => {
   const db = await newDb();
   const u = await addUser(db);
-  for (let i = 0; i < 10; i++) assert.equal((await attempt(db, login.onRequestPost, `10.0.0.${i}`, { email: u.email, password: "wrong-password" })).status, 401);
-  const limited = await attempt(db, login.onRequestPost, "10.0.1.1", { email: u.email, password: "wrong-password" });
+  for (let i = 0; i < 10; i++) assert.equal((await attempt(db, login.onRequestPost, "10.0.0.1", { email: u.email, password: "wrong-password" })).status, 401);
+  const limited = await attempt(db, login.onRequestPost, "10.0.0.1", { email: u.email, password: "wrong-password" });
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get("Retry-After") !== null, true);
   assert.deepEqual(Object.keys(limited.body), ["error"], "generic body");
-  assert.equal((await attempt(db, login.onRequestPost, "10.0.1.2", { email: u.email, password: "password-123" })).status, 429, "even the right password is refused while limited");
+  assert.equal((await attempt(db, login.onRequestPost, "10.0.0.1", { email: u.email, password: "password-123" })).status, 429, "even the right password is refused to the address that exhausted its own bucket");
   assert.equal((await attempt(db, login.onRequestPost, "10.0.1.3", { email: "someone-else@example.test", password: "wrong-password" })).status, 401, "another email is unaffected");
   // per IP: many different emails from one address
   const ip = "192.0.2.50";
@@ -445,8 +445,8 @@ test("defect 8: forgot-password is rate limited with the same generic reply, and
   assert.ok(!mails[0].html.includes("<img"), "name is escaped");
   assert.ok(mails[0].html.includes("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;Bob&quot;"));
   const replies = [first.body];
-  for (let i = 0; i < 14; i++) replies.push((await ask1(`198.51.100.${i + 2}`, u.email)).body);
-  assert.equal(mails.length, 10, "at most 10 per email per window");
+  for (let i = 0; i < 14; i++) replies.push((await ask1("198.51.100.1", u.email)).body);
+  assert.equal(mails.length, 10, "at most 10 per email per address per window");
   assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets"), 10);
   assert.ok(replies.every((b) => JSON.stringify(b) === JSON.stringify(first.body)), "limited and unlimited replies are indistinguishable");
   // per IP: one address cannot mail many different customers

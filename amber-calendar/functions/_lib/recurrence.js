@@ -95,7 +95,8 @@ function addWall(base, kind, k) {
 /**
  * Occurrences of `event` whose start falls in [fromMs, toMs]. Each is a shallow copy of the event with
  * `starts_at`/`ends_at` moved, `series_id` set to the master id and `occurrence_index` (0 = the
- * original). A non-repeating event yields itself if it starts in range. `recurrence_until` (ISO date or
+ * original). `series_start`/`series_ends_at` are the master's own start and end, whatever the occurrence: an editor
+ * must pre-fill from these, because saving an occurrence's moved start would move the whole series. A non-repeating event yields itself if it starts in range. `recurrence_until` (ISO date or
  * date-time) is inclusive.
  */
 export function expandOccurrences(event, fromMs, toMs, { max = 500 } = {}) {
@@ -103,7 +104,7 @@ export function expandOccurrences(event, fromMs, toMs, { max = 500 } = {}) {
   if (!Number.isFinite(startMs)) return [];
   const kind = String(event.recurrence || "").toLowerCase();
   if (!RECURRENCE_KINDS.has(kind)) {
-    return startMs >= fromMs && startMs <= toMs ? [{ ...event, series_id: event.id, occurrence_index: 0 }] : [];
+    return startMs >= fromMs && startMs <= toMs ? [{ ...event, series_id: event.id, series_start: event.starts_at, series_ends_at: event.ends_at ?? null, occurrence_index: 0 }] : [];
   }
   const endMs = event.ends_at ? Date.parse(event.ends_at) : NaN;
   const durationMs = Number.isFinite(endMs) && endMs >= startMs ? endMs - startMs : null;
@@ -135,6 +136,8 @@ export function expandOccurrences(event, fromMs, toMs, { max = 500 } = {}) {
       starts_at: new Date(occ).toISOString(),
       ends_at: durationMs === null ? event.ends_at : new Date(occ + durationMs).toISOString(),
       series_id: event.id,
+      series_start: event.starts_at,
+      series_ends_at: event.ends_at ?? null,
       occurrence_index: k,
     });
   }

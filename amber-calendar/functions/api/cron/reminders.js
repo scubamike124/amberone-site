@@ -7,6 +7,7 @@
  * built-in fallback hash: if the secret is not configured the endpoint refuses every call.
  */
 import { ensureSchema, json, sha256Hex } from "../../_lib/core.js";
+import { pruneBookkeeping } from "../../_lib/housekeeping.js";
 import { dispatchDueReminders } from "../reminders.js";
 
 async function cronAuthorized(env, request) {
@@ -25,6 +26,7 @@ export async function onRequestPost(context) {
   if (!db) return json({ error: "Database not configured" }, 503);
   await ensureSchema(db);
   const dispatched = await dispatchDueReminders(db, context.env, null, { limit: 200 });
+  await pruneBookkeeping(db);
   return json({ ok: true, dispatched: dispatched.length, at: new Date().toISOString() });
 }
 

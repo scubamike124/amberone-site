@@ -15,7 +15,7 @@ import {
   ensureSchema,
 
 } from "../../_lib/core.js";
-import { allowAuthAttempt } from "../../_lib/rate-limit.js";
+import { allowForgotAttempt } from "../../_lib/rate-limit.js";
 
 
 
@@ -72,9 +72,10 @@ export async function onRequestPost(context) {
 
     if (!email) return json({ error: "Email required" }, 400);
 
-    // Per-IP and per-email limit. Over the limit the reply is the same generic one a normal request gets (nothing is sent
-    // or stored), so the limiter cannot be used to tell which addresses have accounts, and cannot be used to spam one.
-    if (!(await allowAuthAttempt(db, context.request, "forgot", email))) return json(GENERIC_REPLY);
+    // Per-(email, address) and per-address limit. Over the limit the reply is the same generic one a normal request gets
+    // (nothing is sent or stored), so the limiter cannot be used to tell which addresses have accounts. It is keyed on the
+    // caller's own address, so nobody else can use up the owner's reset request by asking for it first.
+    if (!(await allowForgotAttempt(db, context.request, email))) return json(GENERIC_REPLY);
 
 
 

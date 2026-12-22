@@ -11,6 +11,7 @@
  */
 import { ensureSchema, getUserFromRequest, json, nowIso, randomToken, readJson, uid, writeAudit } from "../_lib/core.js";
 import { HttpError, createEvent, deleteEvent, listEvents, loadEvent, toIsoInstant, updateEvent } from "../_lib/events.js";
+import { pruneBookkeeping } from "../_lib/housekeeping.js";
 
 /*
  * TRUST MODEL (second review). The model's output is untrusted: event titles, locations and notes (including ones a
@@ -178,6 +179,7 @@ export async function runTool(name, args, { db, user }) {
       if (!target || target.user_id !== user.id) throw new HttpError(404, "Event not found");
       const confirmId = `dc_${randomToken(24)}`;
       const ts = nowIso();
+      await pruneBookkeeping(db); // keeps the confirmation and usage tables from growing for ever
       await db
         .prepare("INSERT INTO talk_delete_confirmations (id, user_id, event_id, title, expires_at, used_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)")
         .bind(confirmId, user.id, target.id, String(target.title || "").slice(0, 200), new Date(Date.now() + CONFIRMATION_TTL_MS).toISOString(), ts)

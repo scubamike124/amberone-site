@@ -25,7 +25,7 @@ import {
   nowIso,
 
 } from "../../_lib/core.js";
-import { RATE_LIMITED_MESSAGE, allowAuthAttempt, retryAfterSeconds } from "../../_lib/rate-limit.js";
+import { RATE_LIMITED_MESSAGE, beginLogin, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 
 
@@ -58,9 +58,17 @@ export async function onRequestPost(context) {
 
     if (!email || !password) return json({ error: "Email and password required" }, 400);
 
-    // Per-IP and per-email limit, charged before any password work so a flood cannot burn PBKDF2 time.
-    if (!(await allowAuthAttempt(db, context.request, "login", email))) {
+    // Failure limit per (email, address) and per address, charged before any password work so a flood cannot burn PBKDF2
+    // time; a successful login is taken back out below, so only failures count. Someone who merely knows the email cannot
+    // lock the owner out from other addresses: a per-email failure total across addresses only slows the answer.
+    const gate = await beginLogin(db, context.request, email);
+    if (!gate.allowed) {
       return json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": retryAfterSeconds() });
+    }
+    if (gate.slow) {
+      const raw = Number(context.env.AUTH_SLOWDOWN_MS ?? 1000);
+      const ms = Number.isFinite(raw) ? Math.min(3000, Math.max(0, raw)) : 1000;
+      if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
     }
 
 
@@ -129,6 +137,8 @@ export async function onRequestPost(context) {
         console.error("password rehash failed", err);
       }
     }
+
+    await gate.release();
 
     const session = await createSession(db, user.id);
 

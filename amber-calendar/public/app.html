@@ -149,7 +149,7 @@
 
     const pad = (n) => String(n).padStart(2, "0");
     const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const toLocalInput = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
     const peopleText = (raw) => { try { const p = typeof raw === "string" ? JSON.parse(raw) : raw; return Array.isArray(p) ? p.map((x) => x.name || x.email || x).join(", ") : ""; } catch { return ""; } };
     const fmtTime = (e) => e.all_day ? "All day" : new Date(e.starts_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
@@ -184,9 +184,9 @@
         $("day-list").querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
           const e = list.find((x) => (x.series_id || x.id) === b.dataset.edit);
           $("event_id").value = e.series_id || e.id; $("title").value = e.title || ""; editZone = e.timezone || null;
-          // an occurrence is shown at its own date; editing moves the whole series, so start from the series' first start
-          const first = allEvents.find((x) => x.id === (e.series_id || e.id));
-          $("starts_at").value = toLocalInput((first || e).starts_at); $("ends_at").value = toLocalInput((first || e).ends_at);
+          // an occurrence is shown at its own date; editing changes the whole series, so pre-fill from the master's own
+          // start and end (series_start / series_ends_at, sent by the server), never from a later occurrence
+          $("starts_at").value = toLocalInput(e.series_start || e.starts_at); $("ends_at").value = toLocalInput(e.series_ends_at !== undefined ? e.series_ends_at : e.ends_at);
           $("location").value = e.location || ""; $("description").value = e.description || ""; $("people").value = peopleText(e.attendees);
           $("recurrence").value = e.recurrence || "none"; $("recurrence_until").value = A.dateInZone(e.recurrence_until, e.timezone);
           $("visibility").value = e.visibility || "private"; $("all_day").checked = Boolean(e.all_day);

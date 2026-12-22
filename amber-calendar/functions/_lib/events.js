@@ -82,6 +82,32 @@ function strictUntil(value, timeZone) {
   return iso;
 }
 
+export const MAX_TITLE_LENGTH = 300;
+export const MAX_DESCRIPTION_LENGTH = 10_000;
+export const MAX_LOCATION_LENGTH = 500;
+
+/** A free-text field: absent/null/"" mean none; anything but a string is a 400, and so is a string over `max`. */
+function textField(value, field, max) {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be text`);
+  if (value.length > max) throw new HttpError(400, `${field} must be at most ${max} characters`);
+  return value;
+}
+
+function titleField(value) {
+  if (value !== undefined && value !== null && typeof value !== "string") throw new HttpError(400, "title must be text");
+  const title = String(value ?? "").trim();
+  if (title.length > MAX_TITLE_LENGTH) throw new HttpError(400, `title must be at most ${MAX_TITLE_LENGTH} characters`);
+  return title;
+}
+
+/** An event cannot end before it starts (equal is fine). Compared only when both are readable instants. */
+function checkOrder(startIso, endIso) {
+  const s = Date.parse(startIso);
+  const e = Date.parse(endIso);
+  if (Number.isFinite(s) && Number.isFinite(e) && e < s) throw new HttpError(400, "ends_at must not be before starts_at");
+}
+
 export const MAX_REMIND_MINUTES = 40_320; // four weeks
 
 /**
@@ -219,13 +245,16 @@ export async function listEvents(db, user, { from, to, limit = 200, scope = null
 }
 
 export async function createEvent(db, user, body) {
-  const title = String(body.title || "").trim();
+  const title = titleField(body.title);
   const startsAt = body.starts_at || body.startsAt;
   if (!title || !startsAt) throw new HttpError(400, "title and starts_at are required");
+  const description = textField(body.description, "description", MAX_DESCRIPTION_LENGTH);
+  const location = textField(body.location, "location", MAX_LOCATION_LENGTH);
   // Everything is validated before the first write: a rejected request must leave nothing behind.
   const timezone = normalizeTimezone(body.timezone);
   const startIso = toIsoInstant(startsAt, "starts_at", { timeZone: timezone });
   const endIso = optionalIsoInstant(body.ends_at || body.endsAt, "ends_at", { timeZone: timezone });
+  checkOrder(startIso, endIso);
   const remindMinutes = parseRemindMinutes("remind_minutes" in body ? body.remind_minutes : body.remindMinutes) ?? null;
   const recurrence = normalizeRecurrence(body.recurrence);
   const untilIso = strictUntil(body.recurrence_until ?? body.recurrenceUntil, timezone);
@@ -243,9 +272,9 @@ export async function createEvent(db, user, body) {
     .bind(
       id,
       user.id,
-      title.slice(0, 200),
-      body.description || null,
-      body.location || null,
+      title,
+      description,
+      location,
       startIso,
       endIso,
       body.all_day || body.allDay ? 1 : 0,
@@ -300,12 +329,22 @@ export async function updateEvent(db, user, body) {
   const parsedRemind = parseRemindMinutes(remindRaw);
   const remindMinutes = parsedRemind === undefined ? existing.remind_minutes : parsedRemind;
   const untilIso = !recurrence ? null : body.recurrence_until !== undefined ? strictUntil(body.recurrence_until, timezone) : existing.recurrence_until;
+  let nextEnd = endsRaw !== undefined ? optionalIsoInstant(endsRaw, "ends_at", { timeZone: timezone }) : keepStored(existing.ends_at, null);
+  // Moving the start without naming a new end keeps the event's length (otherwise the old end could fall before the new start).
+  if (startsRaw && endsRaw === undefined && nextEnd) {
+    const oldStart = Date.parse(existing.starts_at);
+    const oldEnd = Date.parse(existing.ends_at);
+    const newStart = Date.parse(startsAt);
+    if (Number.isFinite(oldStart) && Number.isFinite(oldEnd) && oldEnd >= oldStart && Number.isFinite(newStart)) nextEnd = new Date(newStart + (oldEnd - oldStart)).toISOString();
+  }
+  // Only when the request touches the start or the end: a legacy row whose stored times are already inverted can still be renamed.
+  if (startsRaw || endsRaw !== undefined) checkOrder(startsAt, nextEnd);
   const next = {
-    title: body.title !== undefined ? String(body.title).slice(0, 200) : existing.title,
-    description: body.description !== undefined ? body.description : existing.description,
-    location: body.location !== undefined ? body.location : existing.location,
+    title: body.title !== undefined ? titleField(body.title) || existing.title : existing.title,
+    description: body.description !== undefined ? textField(body.description, "description", MAX_DESCRIPTION_LENGTH) : existing.description,
+    location: body.location !== undefined ? textField(body.location, "location", MAX_LOCATION_LENGTH) : existing.location,
     starts_at: startsAt,
-    ends_at: endsRaw !== undefined ? optionalIsoInstant(endsRaw, "ends_at", { timeZone: timezone }) : keepStored(existing.ends_at, null),
+    ends_at: nextEnd,
     all_day: body.all_day !== undefined ? (body.all_day ? 1 : 0) : body.allDay !== undefined ? (body.allDay ? 1 : 0) : existing.all_day,
     recurrence,
     recurrence_until: untilIso,
