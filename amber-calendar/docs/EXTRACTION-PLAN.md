@@ -1,0 +1,102 @@
+# Amber Calendar: extraction plan, parity matrix and migration
+
+Amber Calendar is a **separate personal and family calendar product** (website, installable web app, API) extracted from
+the calendar that already works inside AmberOne. It is not a calendar added to AmberOne. This file records what the current
+AmberOne implementation actually is (verified from source), what was extracted, what was added, what is still open and
+how customer data moves without loss.
+
+Source of truth for the extraction: `scubamike124/amberone-site` @ `c222800` (public repo, Cloudflare Pages Functions + D1).
+Nothing in AmberOne was changed except two lines that keep this folder out of AmberOne's deployed files (see Safety).
+
+## 1. Where the current calendar actually lives (verified by reading source)
+
+| Repo | Calendar? | Evidence |
+| --- | --- | --- |
+| `amberone-site` | **Yes, this is the working calendar** | `functions/api/calendar.js`, `calendar-sync.js`, `google-calendar-oauth.js`, `functions/_lib/google-calendar.js`, `reminders.js`, `teams.js`, `talk.js`, `dashboard/calendar.html`, `schema.sql` / `ensureSchema` in `functions/_lib/core.js` |
+| `amberone-api` | No | It is the separate Amber Autonomous API product (README, `openapi.json`); no calendar code |
+| `amberai` (HQ) | Infrastructure and a different "calendar" only | `src/app/dashboard/calendar/page.tsx` is a **project-management due-date view** (milestones, tasks, deadlines, risks), not the personal calendar; it stays with Amber One project management. HQ provisions the Google Calendar auth config used by the Composio path: `scripts/setup-composio-auth-configs.ts`, vault key `COMPOSIO_GOOGLE_CALENDAR_AUTH_CONFIG_ID`. Blueprint (`docs/blueprints/AMBERONE_BLUEPRINT.md`, "Calendar Engine"): personal / family / executive / business, shared, recurring, smart reminders, conflict detection, travel time |
+
+No written calendar-separation decision exists in any repository (it was recorded in the owner's memory, which this lane
+cannot read). No native mobile app exists for AmberOne.
+
+## 2. Inventory and parity matrix
+
+Status uses: **implemented** (works as designed in source), **partial** (exists but with a real gap), **missing**.
+"Verified" below means exercised by the tests in `test/` (69 tests, run locally, plus a local `wrangler pages dev` smoke).
+Recorded production runs in the AmberOne repo (`docs/HANDS-ON-E2E.json`, 2026-08-19) are cited as prior evidence only; this lane did not re-run them.
+
+| Capability | AmberOne today (path) | AmberOne status | Amber Calendar |
+| --- | --- | --- | --- |
+| Events: create / list / edit / delete, all-day, location, notes, people | `functions/api/calendar.js`, UI `dashboard/calendar.html` | implemented | Extracted into `_lib/events.js` + `api/calendar.js`. Verified |
+| Month view | none (a flat "Upcoming" list) | missing | **New** month grid + day agenda in `public/app.html` (UI, not unit-tested) |
+| Recurrence | keyword stored (`daily/weekly/monthly/yearly`); **never expanded**, so a weekly event showed once; no end date; no timezone | partial | **New** `_lib/recurrence.js`: expansion, `recurrence_until`, per-event IANA `timezone` (DST-correct), month-end clamping. Verified. Not an RRULE engine: exceptions to a single occurrence and RRULE import are open (below) |
+| Reminders | `reminders.js`; linked to an event at create/edit | partial | Delivery fired **only when that customer opened the app** (`dispatchDueReminders` called from reminders/home/briefing); a repeating event reminded once. **New** `api/cron/reminders.js` + `cron-worker/` (all customers, every minute) and re-arming for repeating events (skips missed occurrences after an outage). HTML-escaped email body. Verified in tests; the Cron Trigger itself is **not deployed** |
+| Sharing / family | `teams.js` (create, invite by email, accept, reject), `calendar_events.visibility` + `team_id`, in-app notification on share | implemented | Extracted. **New**: leave / remove member (AmberOne had none); a departing person's shared events become private. Verified, including isolation between customers |
+| Family permissions | roles `owner/member/admin`; only the event owner edits or deletes | partial | Same rules kept (parity). `admin` carries no extra rights and there is no view-only or per-event editor role: open product decision |
+| Conversational scheduling | `functions/api/talk.js`: OpenAI tool loop; `create_calendar_event` ignored recurrence, attendees, sharing and reminders; list ignored family events; no edit or delete | partial | `api/talk.js`: same loop (4 rounds), tools now call the same rules as the form (recurrence, attendees, family sharing, reminder, update, delete). Verified against a scripted model; **never run against live OpenAI** |
+| Google Calendar: native OAuth | `google-calendar-oauth.js`; tokens stored as **plaintext JSON** in `connected_accounts.metadata_json`; callback matched `state` with `LIKE '%…%'` and did not bind it to the signed-in user | implemented, with security gaps | Extracted and hardened: tokens sealed with AES-GCM (`_lib/secretbox.js`, key `TOKEN_ENCRYPTION_KEY`, fails closed), exact single-use state bound to the user, `invalid_grant` flips the link to `needs_reconnect`. Verified (mocked Google) |
+| Google Calendar: Composio path | `connected-services.js`, `composio.js`, `calendar-sync.js` | implemented | Extracted, Google Calendar only; Composio user id namespaced `amber-calendar:<id>` so AmberOne links are not reused. Verified (mocked) |
+| Google sync | pull only, first 100 events, window hard-coded to -07:00, deletions never propagated | partial | Pagination, UTC window, cancelled events removed locally. **Still one-way (Google to Amber Calendar)**: push to Google is missing |
+| Data model | `calendar_events`, `reminders`, `teams`, `team_members`, `connected_accounts`, `notifications`, `audit_logs`, `users`, `sessions`, `password_resets` | implemented | Same columns; **added** `recurrence_until`, `timezone`, `remind_minutes` (nullable); `migration_log`; unique index on `(user_id, external_source, external_id)`; billing and beta columns dropped. A test diffs every AmberOne column against this schema |
+| Tests | **none for the calendar** (only scripts that hit live production with credentials: `scripts/verify-phase1-core.mjs`, `e2e-hands-on-full.mjs`) | missing | 69 local tests, no network, no credentials |
+| Accounts / auth | shared AmberOne accounts, cookie `ao_session`, plan gating and Stripe | implemented | Own accounts, cookie `ac_session`, hardened PBKDF2 and login code extracted unchanged. No billing |
+| Website | `dashboard/*.html` inside AmberOne chrome | implemented | Own branded site: `public/` (landing, sign-in, sign-up, password reset, app) |
+| Installable app | none | missing | Web app manifest and icon (home-screen install). Native store apps are **not built** (below) |
+| Notifications, audit log | `notifications.js`, `writeAudit` | implemented | Extracted |
+| Conflict detection, travel time, Microsoft / Outlook, executive / business calendars | blueprint only | missing | Out of scope; not started |
+
+## 3. Extraction plan
+
+1. **Reuse, do not rewrite.** Code was copied from `amberone-site` and edited in place; each file's header names its source and what changed. Reused as-is: auth/session/PBKDF2 (`_lib/core.js`), Composio client, Google token helpers, reminders dispatch, teams/invites, notifications, styles. Shared infrastructure: the same Cloudflare account, the existing Google OAuth client and Composio project, Resend, OpenAI, all through Amber Vault. No new service, library or paid API.
+2. **Separate the product boundary.** Own folder, `package.json`, `wrangler.toml`, `schema.sql`, D1 database, Pages project, cookie, accounts, branding (`calendar.css`) and copy. A test fails the build if AmberOne cookies, billing, social, CRM, beta code or AmberOne's D1 id appear.
+3. **Own repository.** The integration used by this lane cannot create repositories, so the code lives on a branch of `amberone-site` as `amber-calendar/`, kept out of AmberOne's deployed output. To move it, after the owner (or the coordinator) creates private `scubamike124/amber-calendar` (free): `git subtree split -P amber-calendar -b amber-calendar-only && git push <new-repo-url> amber-calendar-only:main`. The folder is self-contained; nothing imports from outside it. (The migration and parity tests skip themselves when AmberOne's files are absent.)
+4. **Do not touch AmberOne until parity is verified** (Section 5). AmberOne's calendar page, API and data remain exactly as they are.
+
+## 4. Migration plan (no deletion anywhere)
+
+Principles: read-only against AmberOne; opt-in per customer (separate product, separate accounts); ids preserved; no credential
+or consent transferred; every copied table is counted and checksummed.
+
+1. **Freeze nothing.** AmberOne keeps serving. Customers are migrated one by one, by request.
+2. **Export (read-only, one command per table, owner-authorized credentials, run by automation):**
+   `wrangler d1 execute amberone --remote --json --command "SELECT * FROM calendar_events WHERE user_id IN (…)"` and the same for `users`, `reminders`, `teams`, `team_members`, `connected_accounts`. Save as `<table>.json`.
+3. **Plan:** `node scripts/migrate-from-amberone.mjs plan --export <dir> --users <ids.txt> --out <out>` writes `import.sql` and `report.json` (row counts and checksums, notes). It touches no network.
+4. **Precheck the target:** the new D1 must not already contain those emails (`SELECT email FROM users WHERE email IN (…)`); conflicts are resolved by hand, never overwritten.
+5. **Apply:** `wrangler d1 execute amber-calendar --remote --file import.sql` (new database only).
+6. **Verify:** export the same tables from the new database and run `node scripts/migrate-from-amberone.mjs verify --report <out>/report.json --target <dir>`. Exit 0 means every table's row count and checksum match. Spot check: each customer's next 30 days of events in AmberOne vs Amber Calendar (recurring events now show every occurrence, so compare series, not rows).
+7. **Customer claims the account:** migrated accounts have an unusable password; the customer uses "Forgot password" to set one. No password hash is copied.
+8. **Reconnect Google:** Google links arrive as `needs_reconnect` with tokens and Composio ids removed. The customer reconnects in one click (fresh consent for the new product). Flip to carrying tokens only if the owner decides same-consent continuity is acceptable (`--carry-google-connections` is intentionally not implemented).
+9. **Families:** a family migrates only if its owner opted in. Members who did not opt in become pending invitations by email; events shared with a family that cannot be created become private (listed in `report.notes`).
+10. **Transition:** run both for a full cycle (one reminder cycle and one Google sync). Only after verification passes for every migrated customer, and the owner approves, add an in-product pointer from AmberOne's calendar page to Amber Calendar. **Removing the AmberOne calendar surface or its data is a separate, later decision and is not part of this work.**
+
+Rollback: because AmberOne is never modified, rolling back is "stop using the new product"; the new D1 can be dropped.
+
+## 5. Parity gate before AmberOne's calendar surface may change
+
+- [ ] Every migrated customer's `verify` run exits 0.
+- [ ] Reminder cron deployed and one reminder per customer observed delivered with the app closed.
+- [ ] Google reconnect and sync observed live for the owner's own account.
+- [ ] Talk to Amber observed live once (create, move, delete).
+- [ ] Owner approves the transition.
+
+## 6. Blockers and external requirements (not worked around)
+
+| Item | External requirement |
+| --- | --- |
+| Create `scubamike124/amber-calendar` (private, free) | This lane's GitHub integration cannot create repositories (HTTP 403). Needs the owner or coordinator session |
+| New Cloudflare resources: Pages project, D1 database, Cron Trigger, domain | Deployment is not authorized in this task. `wrangler.toml` holds placeholders. Domain choice and DNS are an owner decision |
+| Google OAuth for a new brand and domain | The existing OAuth client must list the new redirect URI `https://<domain>/api/google-calendar-oauth`, and its consent screen must name Amber Calendar. The calendar scope is a Google "sensitive" scope, so a changed consent screen can require **Google OAuth verification** before more than a handful of customers can connect. Composio's managed OAuth app (existing auth config) is the interim path that needs no new Google review |
+| New secrets: `TOKEN_ENCRYPTION_KEY`, `CRON_SECRET_HASH` | Generated and stored through Amber Vault by automation; Google connect refuses to run without the first, the cron endpoint refuses every call without the second |
+| Native iPhone / Android apps | Apple Developer and Google Play registration and review are external. The web app installs to the home screen today; a store app would wrap it |
+| Pricing and billing | No decision exists, so no billing was built and none is required for sign-up. Charging needs a payment processor account decision |
+| Outside-customer onboarding | Stays disabled until the owner lifts the existing legal clearance (repository directive). Nothing here enables public sign-up |
+
+## 7. Open product work (not done)
+
+Push changes to Google (two-way sync); exceptions to a single occurrence of a repeating event; RRULE/iCal import and export; reminders for family members on shared events (only the event owner is reminded; members get one notification when it is shared); view-only members and admin rights; conflict detection and travel time; notification preferences; Microsoft calendars.
+
+## 8. Safety notes
+
+- `scripts/assemble-dist.mjs` and `.assetsignore` in AmberOne gained `amber-calendar` so this folder cannot be published as static files with AmberOne. AmberOne's Pages Functions come from the repository-root `functions/` directory only.
+- No workflow was added or changed. AmberOne's only workflow is a hand-run `workflow_dispatch`, so pushing this branch and opening a draft pull request starts no CI.
+- No credential value is present in any file; a test scans for common key shapes.

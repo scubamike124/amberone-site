@@ -1,0 +1,11 @@
+{
+  "name": "Amber Calendar",
+  "short_name": "Amber Calendar",
+  "description": "A personal and family calendar with reminders and Google Calendar sync.",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#eef1ee",
+  "theme_color": "#2f7f86",
+  "icons": [{ "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

@@ -1,0 +1,15 @@
+name = "amber-calendar"
+compatibility_date = "2025-07-18"
+pages_build_output_dir = "public"
+
+# A NEW, separate D1 database. Never bind AmberOne's database here: the products keep separate accounts and data.
+# Create it with `wrangler d1 create amber-calendar` (free) when deployment is authorized, then replace the id below.
+[[d1_databases]]
+binding = "DB"
+database_name = "amber-calendar"
+database_id = "REPLACE_WITH_NEW_D1_ID"
+preview_database_id = "REPLACE_WITH_NEW_D1_ID"
+
+# Secrets (never in this file): TOKEN_ENCRYPTION_KEY, CRON_SECRET_HASH, GOOGLE_CALENDAR_CLIENT_ID,
+# GOOGLE_CALENDAR_CLIENT_SECRET, COMPOSIO_API_KEY, COMPOSIO_GOOGLE_CALENDAR_AUTH_CONFIG_ID, OPENAI_API_KEY,
+# RESEND_API_KEY, EMAIL_FROM. All but TOKEN_ENCRYPTION_KEY and CRON_SECRET_HASH already exist for AmberOne in Amber Vault.
