@@ -66,7 +66,7 @@
           ? `<ul class="list">${files.map((f) =>
               `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(f.name)}</strong><span class="sub">${AmberOne.esc(f.content_type || "")} · ${AmberOne.esc(f.size)} bytes</span></div>
                 <div class="row-actions">
-                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(f.url)}">Download</a>
+                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(AmberOne.safeHref(f.url))}">Download</a>
                   <button class="btn btn-ghost btn-sm" data-del="${AmberOne.esc(f.id)}">Remove</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No files yet.</p>`;

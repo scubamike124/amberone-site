@@ -1,6 +1,8 @@
 /* Shared dashboard chrome — consistent light V3 nav on every page */
 (function () {
   const path = location.pathname.replace(/\/$/, "") || "/dashboard";
+  // Static labels today; escaped anyway so the nav can never become an injection point.
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const is = (p) => path === p || path.startsWith(p + "/") || path.endsWith(p);
 
   const links = [
@@ -29,12 +31,12 @@
   function renderAside(activeHint) {
     return links
       .map((item) => {
-        if (item.type === "label") return `<div class="nav-label">${item.label}</div>`;
+        if (item.type === "label") return `<div class="nav-label">${esc(item.label)}</div>`;
         const on =
           (item.match && item.match(path)) ||
           (!item.match && (is(item.href.replace(/\/$/, "")) || path.includes(item.href.replace(/\/$/, "")))) ||
           (activeHint && item.label.toLowerCase() === activeHint.toLowerCase());
-        return `<a class="${on ? "is-on" : ""}" href="${item.href}">${item.label}</a>`;
+        return `<a class="${on ? "is-on" : ""}" href="${esc(item.href)}">${esc(item.label)}</a>`;
       })
       .join("");
   }

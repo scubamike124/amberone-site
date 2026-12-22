@@ -27,6 +27,19 @@ export function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+/**
+ * Escape text for an HTML email body or attribute (the server-side twin of AmberOne.esc in assets/app.js).
+ * Every user-controlled value (names, reminder titles/bodies, project text) interpolated into email HTML goes through it.
+ */
+export function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }

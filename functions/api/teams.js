@@ -9,9 +9,18 @@ import {
   uid,
   writeAudit,
 } from "../_lib/core.js";
-import { normalizeBodyIds } from "../_lib/ids.js";
+import { normalizeBodyIds, requireBodyIds } from "../_lib/ids.js";
 
 const ROLES = new Set(["member", "admin"]);
+
+/** Id fields each PATCH action cannot run without; a missing id is a 400, not an undefined SQL bind (500). */
+const REQUIRED_IDS = {
+  invite: ["team_id"],
+  accept: ["member_id"],
+  reject: ["member_id"],
+  set_role: ["team_id", "member_id"],
+  remove_member: ["team_id", "member_id"],
+};
 
 async function notifyEmailUser(db, email, payload) {
   const row = await db.prepare("SELECT id FROM users WHERE email = ?").bind(normalizeEmail(email)).first();
@@ -90,6 +99,10 @@ export async function onRequest(context) {
     const body = await request.json().catch(() => ({}));
     const idError = normalizeBodyIds(body, ["team_id", "member_id"]);
     if (idError) return json({ error: idError }, 400);
+    if (REQUIRED_IDS[body.action]) {
+      const missing = requireBodyIds(body, REQUIRED_IDS[body.action]);
+      if (missing) return json({ error: missing }, 400);
+    }
 
     if (body.action === "invite") {
       const owner = await db

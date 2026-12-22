@@ -24,3 +24,24 @@ export function normalizeBodyIds(body, fields) {
   }
   return null;
 }
+
+/**
+ * Require id fields after normalizeBodyIds. Each entry of `required` is a field name, or an array of
+ * alternative names of which at least one must hold an id (e.g. ["id", "project_id"]). A missing, null
+ * or empty id is the caller's mistake: it must be a 400, not an undefined that SQL binds reject with a 500.
+ * Returns an error message, or null when every requirement holds.
+ */
+export function requireBodyIds(body, required) {
+  for (const entry of required) {
+    const names = Array.isArray(entry) ? entry : [entry];
+    if (!names.some((name) => body[name] !== null && body[name] !== undefined && body[name] !== "")) {
+      return `${names.join(" or ")} is required`;
+    }
+  }
+  return null;
+}
+
+/** Text fields stored as-is: anything that is not a string (object, array, boolean, number) is treated as absent. */
+export function textOrNull(value) {
+  return typeof value === "string" && value !== "" ? value : null;
+}

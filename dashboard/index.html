@@ -678,13 +678,13 @@
         document.getElementById("suggest-status").textContent = `${suggestions.length}`;
         document.getElementById("suggestions-body").innerHTML = suggestions.length
           ? `<ol class="suggest-list">${suggestions.map((s, i) =>
-              `<li><span class="num">${i + 1}</span><div><a href="${AmberOne.esc(s.href || "#")}">${AmberOne.esc(s.text)}</a></div></li>`,
+              `<li><span class="num">${i + 1}</span><div><a href="${AmberOne.esc(AmberOne.safeHref(s.href))}">${AmberOne.esc(s.text)}</a></div></li>`,
             ).join("")}</ol>`
           : empty("No data yet.", "Suggestions appear as Amber learns your week.");
 
         document.getElementById("briefing-actions").innerHTML = suggestions.slice(0, 3).length
           ? `<ol class="suggest-list">${suggestions.slice(0, 3).map((s, i) =>
-              `<li><span class="num">${i + 1}</span><div><a href="${AmberOne.esc(s.href || "#")}">${AmberOne.esc(s.text)}</a></div></li>`,
+              `<li><span class="num">${i + 1}</span><div><a href="${AmberOne.esc(AmberOne.safeHref(s.href))}">${AmberOne.esc(s.text)}</a></div></li>`,
             ).join("")}</ol>`
           : "";
 
@@ -696,7 +696,7 @@
         opportunities.push({ t: "Explore industry skills marketplace", h: "/dashboard/marketplace" });
         document.getElementById("opportunity-body").innerHTML =
           `<ul class="list">${opportunities.map((o) =>
-            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(o.t)}</strong></div><a class="btn btn-ghost btn-sm" href="${AmberOne.esc(o.h)}">Go</a></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(o.t)}</strong></div><a class="btn btn-ghost btn-sm" href="${AmberOne.esc(AmberOne.safeHref(o.h))}">Go</a></li>`,
           ).join("")}</ul>`;
 
         const rev = data.revenue || {};

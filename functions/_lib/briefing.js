@@ -178,7 +178,7 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
       .all(),
     // Project tasks assigned to this user that are overdue or due within 3 days (active projects only).
     // The range is computed in JS (loadDueTasks), not SQL string comparison, so legacy due formats are read correctly.
-    loadDueTasks(db, user.id, { horizonMs: Date.now() + 3 * 86400000, limit: 8 }).catch(() => ({ tasks: [], needsValidDue: [] })),
+    loadDueTasks(db, user.id, { horizonMs: Date.now() + 3 * 86400000, limit: 8 }).catch(() => ({ tasks: [], needsValidDue: [], truncated: false, tasksTruncated: false, needsValidDueTruncated: false })),
   ]);
 
   return {
@@ -195,6 +195,9 @@ export async function gatherBriefingContext(db, user, { mode, timeZone, dayKey, 
     recentNotes: recentNotes.results || [],
     projectTasks: (projectDue.tasks || []).map((t) => ({ title: t.title, due_at: t.due_at, project_name: t.project_name })),
     projectTasksNeedingDate: (projectDue.needsValidDue || []).map((t) => ({ title: t.title, project_name: t.project_name })),
+    // True when more tasks exist than the lists above hold (so the briefing can say "and more" instead of implying completeness).
+    projectTasksTruncated: Boolean(projectDue.tasksTruncated),
+    projectTasksNeedingDateTruncated: Boolean(projectDue.needsValidDueTruncated),
     weather: weather || null,
     window: bounds,
   };
@@ -259,17 +262,19 @@ export function buildTemplateSummary(ctx) {
   }
 
   if ((ctx.projectTasks || []).length) {
+    const more = ctx.projectTasks.length > 4 ? ` (+${ctx.projectTasks.length - 4} more)` : "";
+    const cutOff = ctx.projectTasksTruncated ? " (and more not shown)" : "";
     lines.push(
       `Project tasks due: ${ctx.projectTasks
         .slice(0, 4)
         .map((t) => `${t.title} (${t.project_name}, ${t.due_at.slice(0, 10)})`)
-        .join("; ")}${ctx.projectTasks.length > 4 ? ` (+${ctx.projectTasks.length - 4} more)` : ""}.`,
+        .join("; ")}${more}${cutOff}.`,
     );
   }
 
   if ((ctx.projectTasksNeedingDate || []).length) {
     const n = ctx.projectTasksNeedingDate.length;
-    lines.push(`${n} assigned project task${n === 1 ? " needs" : "s need"} a valid due date: ${ctx.projectTasksNeedingDate.slice(0, 3).map((t) => t.title).join("; ")}.`);
+    lines.push(`${n} assigned project task${n === 1 ? " needs" : "s need"} a valid due date: ${ctx.projectTasksNeedingDate.slice(0, 3).map((t) => t.title).join("; ")}${ctx.projectTasksNeedingDateTruncated ? " (and more not shown)" : ""}.`);
   }
 
   if (ctx.openListItems.length) {
@@ -305,6 +310,8 @@ export async function polishWithOpenAI(apiKey, ctx, template) {
     reminders: ctx.reminders.map((r) => ({ title: r.title, due_at: r.due_at })),
     projectTasks: (ctx.projectTasks || []).map((t) => ({ title: t.title, project: t.project_name, due_at: t.due_at })),
     projectTasksNeedingDate: (ctx.projectTasksNeedingDate || []).map((t) => ({ title: t.title, project: t.project_name })),
+    projectTasksTruncated: Boolean(ctx.projectTasksTruncated),
+    projectTasksNeedingDateTruncated: Boolean(ctx.projectTasksNeedingDateTruncated),
     openListItems: ctx.openListItems.slice(0, 8),
     notifications: ctx.notifications.map((n) => n.title),
     memories: ctx.memories.map((m) => `${m.title}: ${m.content}`),

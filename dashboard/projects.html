@@ -240,7 +240,7 @@
           ? `<ul class="list">${data.files.map((f) =>
               `<li class="list-item"><div class="meta-col"><strong>${esc(f.name)}</strong><span class="sub">${AmberOne.esc(f.size)} bytes</span></div>
                 <div class="row-actions">
-                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(f.url)}">Download</a>
+                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(AmberOne.safeHref(f.url))}">Download</a>
                   <button class="btn btn-ghost btn-sm" data-delfile="${AmberOne.esc(f.id)}">Remove</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No files attached yet.</p>`;

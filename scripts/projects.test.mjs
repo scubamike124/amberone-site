@@ -15,7 +15,9 @@ import { createSession, ensureSchema, nowIso, uid } from "../functions/_lib/core
 import { onRequest as projectsHandler } from "../functions/api/projects.js";
 import { onRequest as teamsHandler } from "../functions/api/teams.js";
 import { gatherBriefingContext } from "../functions/_lib/briefing.js";
-import { parseWhen } from "../functions/_lib/project-due.js";
+import { dueMs, loadDueTasks, parseWhen } from "../functions/_lib/project-due.js";
+import { dispatchDueReminders } from "../functions/api/reminders.js";
+import { onRequestPost as forgotPasswordPost } from "../functions/api/auth/forgot-password.js";
 
 function makeD1() {
   const d1ref = {};
@@ -37,6 +39,7 @@ function makeD1() {
     // D1 batch semantics: all statements in one transaction, rolled back together on failure.
     batch: async (stmts) => {
       d1ref.calls++;
+      d1ref.beforeBatch?.(); // test hook: a concurrent write landing just before the transaction starts
       d1ref.inBatch = true;
       sqlite.exec("BEGIN");
       try {
@@ -654,17 +657,91 @@ function rawPropertyReads(expr) {
   return found;
 }
 const pageScripts = (html) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-function xssFindings(file, html) {
+function scriptFindings(file, script) {
   const out = [];
-  for (const script of pageScripts(html)) {
-    for (const t of templates(script)) {
-      if (!/<[a-zA-Z]/.test(t.text)) continue; // not HTML (textContent / banner text)
-      for (const expr of t.exprs) {
-        const reads = rawPropertyReads(expr);
-        if (reads.length) out.push(`${file}: raw \${${expr.trim().slice(0, 70)}} reads .${reads.join(", .")}`);
-      }
-      if (/\.replace\(\s*\/<\/g/.test(t.exprs.join("\n"))) out.push(`${file}: partial .replace(/</g) escaping (breaks in attributes)`);
+  for (const t of templates(script)) {
+    if (!/<[a-zA-Z]/.test(t.text)) continue; // not HTML (textContent / banner text)
+    for (const expr of t.exprs) {
+      const reads = rawPropertyReads(expr);
+      if (reads.length) out.push(`${file}: raw \${${expr.trim().slice(0, 70)}} reads .${reads.join(", .")}`);
     }
+    if (/\.replace\(\s*\/</g.test(t.exprs.join("\n"))) out.push(`${file}: partial .replace(/</g) escaping (breaks in attributes)`);
+  }
+  out.push(...sinkFindings(file, script));
+  return out;
+}
+const xssFindings = (file, html) => pageScripts(html).flatMap((script) => scriptFindings(file, script));
+/** Split text at top-level occurrences of `ch` (quote/template/bracket aware). */
+function splitTopLevel(text, ch) {
+  const parts = [];
+  let depth = 0;
+  let last = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'") { i++; while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1; continue; }
+    if (c === "`") { i = parseTemplate(text, i).end - 1; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && c === ch && !(ch === "+" && (text[i + 1] === "+" || text[i - 1] === "+"))) { parts.push(text.slice(last, i)); last = i + 1; }
+  }
+  parts.push(text.slice(last));
+  return parts.map((x) => x.trim()).filter(Boolean);
+}
+/** The expression text that starts at src[i], up to a top-level ; or newline-terminated statement end (continues across lines while brackets are open or the line ends in an operator). */
+function readStatement(src, i) {
+  let depth = 0;
+  let k = i;
+  for (; k < src.length; k++) {
+    const c = src[k];
+    if (c === '"' || c === "'") { k++; while (k < src.length && src[k] !== c) k += src[k] === "\\" ? 2 : 1; continue; }
+    if (c === "`") { k = parseTemplate(src, k).end - 1; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) { if (depth === 0) break; depth--; }
+    else if (depth === 0 && c === ";") break;
+    else if (depth === 0 && c === "\n") {
+      const before = src.slice(i, k).trimEnd();
+      const after = src.slice(k).trimStart();
+      if (!/[+?:,&|=]$/.test(before) && !/^[+?:&|.]/.test(after)) break;
+    }
+  }
+  return src.slice(i, k).trim();
+}
+/**
+ * HTML sinks that are not a plain template literal: `innerHTML +=`, `innerHTML = a + b`, `outerHTML =`,
+ * insertAdjacentHTML(pos, html) and document.write(html). Every concatenated operand must be a string literal,
+ * a template literal (scanned on its own), an esc(...) call, or free of raw property reads; a bare identifier
+ * joined to markup is flagged because it may hold server text.
+ */
+function sinkFindings(file, src) {
+  const out = [];
+  const operandFindings = (sink, expr, concatenated) => {
+    for (const operand of splitTopLevel(expr, "+")) {
+      if (/^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/.test(operand)) continue;
+      const reads = rawPropertyReads(operand);
+      if (reads.length) out.push(`${file}: ${sink} concatenates raw .${reads.join(", .")} (${operand.slice(0, 50)})`);
+      else if (concatenated && /^[A-Za-z_$][\w$]*$/.test(operand)) out.push(`${file}: ${sink} concatenates bare identifier ${operand}`);
+    }
+  };
+  for (let m, re = /\.(?:inner|outer)HTML\s*(\+?=)(?!=)/g; (m = re.exec(src)); ) {
+    const expr = readStatement(src, m.index + m[0].length);
+    const operands = splitTopLevel(expr, "+");
+    if (m[1] === "+=" || operands.length > 1) operandFindings(`${m[0].trim()}`, expr, true);
+  }
+  for (let m, re = /\binsertAdjacentHTML\(|\bdocument\.write(?:ln)?\(/g; (m = re.exec(src)); ) {
+    // The call's argument text (up to its closing paren); insertAdjacentHTML(position, HTML) takes its HTML from the 2nd argument.
+    let depth = 0;
+    let k = m.index + m[0].length;
+    const start = k;
+    for (; k < src.length; k++) {
+      const c = src[k];
+      if (c === '"' || c === "'") { k++; while (k < src.length && src[k] !== c) k += src[k] === "\\" ? 2 : 1; continue; }
+      if (c === "`") { k = parseTemplate(src, k).end - 1; continue; }
+      if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c)) { if (depth === 0) break; depth--; }
+    }
+    const args = splitTopLevel(src.slice(start, k), ",");
+    const html = m[0].startsWith("insertAdjacentHTML") ? args.slice(1).join(",") : args.join(",");
+    operandFindings(m[0].replace("(", ""), html, false);
   }
   return out;
 }
@@ -675,16 +752,53 @@ await check("the scanner itself flags an unescaped interpolation (self-test)", a
   assert.ok(xssFindings("x", "<script>el.innerHTML = `<b>${String(n.body).replace(/</g, '&lt;')}</b>`;</script>").length > 0);
   assert.equal(xssFindings("x", "<script>el.textContent = `Hi ${user.name}`;</script>").length, 0);
 });
-await check("no dashboard page interpolates server text into HTML without AmberOne.esc", async () => {
-  const files = [...listHtml("dashboard"), "signup.html"].map((f) => f.split(path.sep).join("/")).filter((f) => !XSS_SCAN_EXCLUDED.has(f));
-  assert.ok(files.length > 15, "scan should cover the dashboard pages");
+await check("the scanner flags string-concatenation sinks, insertAdjacentHTML and document.write (self-test)", async () => {
+  const bad = [
+    "el.innerHTML += '<li>' + n.title + '</li>';",
+    "el.innerHTML = '<li>' + n.title + '</li>';",
+    "el.innerHTML = '<b>' + name;",
+    "el.innerHTML += name;",
+    "el.innerHTML = '<ul>' + items.map((n) => '<li>' + n.title + '</li>').join('') + '</ul>';",
+    "el.insertAdjacentHTML('beforeend', n.title);",
+    "el.insertAdjacentHTML('beforeend', '<i>' + n.title + '</i>');",
+    "document.write('<p>' + AmberOne.qs('name') + '</p>');",
+    "document.write(data.html);",
+    "el.outerHTML = '<div>' + n.title + '</div>';",
+    "el.innerHTML = `<b>${n.title}</b>`;",
+  ];
+  for (const code of bad) assert.ok(xssFindings("x", `<script>${code}</script>`).length > 0, `scanner missed: ${code}`);
+  const good = [
+    "el.innerHTML = '<li>' + AmberOne.esc(n.title) + '</li>';",
+    "el.innerHTML += '<li>' + esc(n.title) + '</li>';",
+    "el.innerHTML = '<option value=\"\">None</option>' + list.map((m) => `<option>${esc(m.name)}</option>`).join('');",
+    "el.insertAdjacentHTML('beforeend', list.map((t) => `<option>${esc(t.name)}</option>`).join(''));",
+    "el.insertAdjacentHTML('beforeend', '<hr>');",
+    "el.innerHTML = '';",
+    "el.innerHTML = rows.join('');",
+    "document.write('<p>static</p>');",
+  ];
+  for (const code of good) assert.deepEqual(xssFindings("x", `<script>${code}</script>`), [], `scanner false positive: ${code}`);
+});
+const rootHtml = () => fs.readdirSync(ROOT).filter((f) => f.endsWith(".html"));
+const assetScripts = () => fs.readdirSync(path.join(ROOT, "assets")).filter((f) => f.endsWith(".js")).map((f) => `assets/${f}`);
+await check("no page or shared script renders server text into HTML without AmberOne.esc (dashboard, login/signup/public pages, assets/*.js, concatenation sinks)", async () => {
+  const pages = [...rootHtml(), ...listHtml("dashboard").map((f) => f.split(path.sep).join("/"))].filter((f) => !XSS_SCAN_EXCLUDED.has(f));
+  assert.ok(pages.length > 30, "scan should cover the root pages and the dashboard pages");
+  assert.ok(pages.includes("login.html") && pages.includes("signup.html") && pages.includes("forgot-password.html"), "login/signup/forgot-password are scanned");
   const findings = [];
   let templatesSeen = 0;
-  for (const f of files) {
+  for (const f of pages) {
     const html = fs.readFileSync(path.join(ROOT, f), "utf8");
     findings.push(...xssFindings(f, html));
     for (const sc of pageScripts(html)) for (const t of templates(sc)) if (/<[a-zA-Z]/.test(t.text)) templatesSeen++;
-    if (/innerHTML/.test(html)) assert.ok(/assets\/app\.js/.test(html), `${f} renders HTML but does not load assets/app.js (AmberOne.esc)`);
+    if (/innerHTML|insertAdjacentHTML/.test(pageScripts(html).join("\n"))) assert.ok(/assets\/app\.js/.test(html), `${f} renders HTML but does not load assets/app.js (AmberOne.esc)`);
+  }
+  const scripts = assetScripts();
+  assert.ok(scripts.includes("assets/app.js") && scripts.includes("assets/dash-chrome.js"), "assets/*.js are scanned");
+  for (const f of scripts) {
+    const src = fs.readFileSync(path.join(ROOT, f), "utf8");
+    findings.push(...scriptFindings(f, src));
+    for (const t of templates(src)) if (/<[a-zA-Z]/.test(t.text)) templatesSeen++;
   }
   assert.ok(templatesSeen > 60, `scanner saw only ${templatesSeen} HTML templates; the parser is not reading the pages`);
   assert.deepEqual(findings, [], `unescaped interpolations:\n${findings.join("\n")}`);
@@ -912,6 +1026,411 @@ await check("a team invite with no role stores 'member', not the string 'undefin
   assert.equal(db.raw.prepare("SELECT role FROM team_members WHERE id = ?").get(inv2.data.id).role, "member");
   const inv3 = await T(lead2, "PATCH", "/api/teams", { action: "invite", team_id: tm, email: "adm@example.com", role: "admin" });
   assert.equal(db.raw.prepare("SELECT role FROM team_members WHERE id = ?").get(inv3.data.id).role, "admin");
+});
+
+console.log("\n=== third review round: redirects, absent ids, text fields, due-date reads, emails ===");
+
+// ---- 1. login redirect: ?next= must be a same-site path -----------------------------------------
+const loadApp = (location) => {
+  const sandbox = { document: { addEventListener() {} }, location, URL, URLSearchParams, console, fetch: async () => ({ ok: true, json: async () => ({}) }) };
+  sandbox.window = sandbox;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, "assets/app.js"), "utf8"), sandbox);
+  return sandbox;
+};
+const makeLocation = (search, pathname = "/login") => ({ search, pathname, href: `https://amberone.test${pathname}${search}`, assign(u) { this.href = u; }, replace(u) { this.href = u; } });
+async function submitLogin(search) {
+  const html = fs.readFileSync(path.join(ROOT, "login.html"), "utf8");
+  const script = pageScripts(html).find((x) => /login-form/.test(x));
+  assert.ok(script, "login page script found");
+  const loc = makeLocation(search);
+  const form = {};
+  const sandbox = loadApp(loc);
+  sandbox.document = { addEventListener() {}, getElementById: (id) => (id === "login-form" ? form : { id, value: "x" }) };
+  vm.runInNewContext(script, sandbox);
+  await form.onsubmit({ preventDefault() {} });
+  return loc.href;
+}
+await check("login: a hostile ?next= (javascript:, //host, /\\host, tab tricks, absolute URL) falls back to /dashboard/", async () => {
+  const hostile = ["javascript:alert(document.domain)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "//evil.com", "//evil.com/dashboard/", "/\\evil.com", "\\\\evil.com", "/\t/evil.com", "/\n/evil.com", "/\r/evil.com", "https://evil.com", "http://evil.com/dashboard/", "data:text/html,<script>alert(1)</script>", "dashboard/", "evil.com", ""];
+  for (const next of hostile) {
+    assert.equal(await submitLogin(`?next=${encodeURIComponent(next)}`), "/dashboard/", `next=${JSON.stringify(next)}`);
+  }
+  assert.equal(await submitLogin(""), "/dashboard/");
+});
+await check("login: a same-site ?next= path is honoured", async () => {
+  for (const next of ["/dashboard/projects", "/dashboard/projects?id=proj_1#tasks", "/dashboard/"]) {
+    assert.equal(await submitLogin(`?next=${encodeURIComponent(next)}`), next);
+  }
+});
+await check("AmberOne.safeUrl accepts same-site paths and https URLs only (server-supplied redirects)", async () => {
+  const { AmberOne } = loadApp(makeLocation(""));
+  assert.equal(typeof AmberOne.safeUrl, "function");
+  assert.equal(AmberOne.safeUrl("/dashboard/billing"), "/dashboard/billing");
+  assert.equal(AmberOne.safeUrl("https://checkout.stripe.com/c/pay/cs_test_1"), "https://checkout.stripe.com/c/pay/cs_test_1");
+  for (const bad of ["javascript:alert(1)", "//evil.com", "http://evil.com", "data:text/html,x", "https://user:pw@evil.com/", "", null, undefined, {}, 5]) {
+    assert.equal(AmberOne.safeUrl(bad), null, `rejects ${JSON.stringify(bad)}`);
+  }
+  assert.equal(AmberOne.safeHref("javascript:alert(1)"), "#");
+  assert.equal(AmberOne.safeHref("/api/files?id=1"), "/api/files?id=1");
+});
+
+/** The text of the expression that starts at src[i] (up to a top-level ; newline , or unbalanced closer). */
+function readExpr(src, i) {
+  let depth = 0;
+  let k = i;
+  for (; k < src.length; k++) {
+    const c = src[k];
+    if (c === '"' || c === "'") { k++; while (k < src.length && src[k] !== c) k += src[k] === "\\" ? 2 : 1; continue; }
+    if (c === "`") { k = parseTemplate(src, k).end - 1; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) { if (depth === 0) break; depth--; }
+    else if (depth === 0 && (c === ";" || c === "\n" || c === ",")) break;
+  }
+  return src.slice(i, k).trim();
+}
+/** Navigation sinks (location / href assignment, location.assign|replace, window.open) must take a literal site path or go through AmberOne.safeNext/safeUrl. */
+function navSinkFindings(file, src) {
+  const out = [];
+  const re = /(?<!\b(?:const|let|var)\s)(?:\b(?:window\.|document\.)?location(?:\.href)?|\.href)\s*=(?![=>])|\blocation\.(?:assign|replace)\(|\bwindow\.open\(/g;
+  for (let m; (m = re.exec(src)); ) {
+    const rhs = readExpr(src, m.index + m[0].length);
+    if (/^["'`]\/(?![\/\\])/.test(rhs)) continue;
+    if (/\bsafe(?:Next|Url|Href)\(/.test(rhs)) continue;
+    out.push(`${file}: ${m[0].trim()} ${rhs.slice(0, 60)}`);
+  }
+  return out;
+}
+await check("navigation sink scanner flags unvalidated query/server values (self-test)", async () => {
+  assert.equal(navSinkFindings("x", "const next = AmberOne.qs('next'); location.href = next;").length, 1);
+  assert.equal(navSinkFindings("x", "location.href = AmberOne.safeNext(AmberOne.qs('next'));").length, 0);
+  assert.equal(navSinkFindings("x", "location.href = '/dashboard/';").length, 0);
+  assert.equal(navSinkFindings("x", "location.assign('//evil.com');").length, 1);
+  assert.equal(navSinkFindings("x", "a.href = data.resetUrl;").length, 1);
+  assert.equal(navSinkFindings("x", "window.open(url);").length, 1);
+  assert.equal(navSinkFindings("x", "const location = document.getElementById('location').value;").length, 0);
+  assert.equal(navSinkFindings("x", "location.replace('/api/auth/beta-invite?token=' + encodeURIComponent(t));").length, 0);
+});
+await check("no javascript: / open-redirect value can reach location or href from query params or server responses (static)", async () => {
+  const files = [...rootHtml(), ...listHtml("dashboard")];
+  const assets = assetScripts();
+  const findings = [];
+  for (const f of [...files, ...assets]) {
+    const src = fs.readFileSync(path.join(ROOT, f), "utf8");
+    findings.push(...navSinkFindings(f, f.endsWith(".js") ? src : pageScripts(src).join("\n")));
+  }
+  assert.deepEqual(findings, [], `unvalidated navigation sinks:\n${findings.join("\n")}`);
+});
+
+// ---- 2. absent id fields are a 400, never an uncaught 500 -----------------------------------------
+await check("absent ids are a 400 on every projects action and on teams invite/accept/reject/set_role/remove_member", async () => {
+  const u = await makeUser("absent@example.com", "Absent");
+  const pCases = [
+    { action: "invite", email: "a@example.com" },
+    { action: "invite_team" },
+    { action: "accept" },
+    { action: "reject" },
+    { action: "member_role", role: "member" },
+    { action: "member_remove" },
+    { action: "update" },
+    { action: "update", name: "n" },
+    { action: "task", title: "t" },
+    { action: "task_update" },
+    { action: "task_update", title: "t" },
+    { action: "comment", body: "b" },
+    { action: "message", body: "b" },
+  ];
+  for (const b of pCases) {
+    let r;
+    try { r = await P(u, "PATCH", "/api/projects", b); } catch (e) { assert.fail(`projects ${JSON.stringify(b)} threw: ${e.message}`); }
+    assert.equal(r.status, 400, `projects ${JSON.stringify(b)} -> ${r.status}`);
+    for (const nullish of [null, ""]) {
+      const key = b.action === "accept" || b.action === "reject" || b.action === "member_role" || b.action === "member_remove" ? "member_id" : b.action === "task_update" ? "task_id" : "project_id";
+      const r2 = await P(u, "PATCH", "/api/projects", { ...b, [key]: nullish });
+      assert.equal(r2.status, 400, `projects ${JSON.stringify(b)} with ${key}=${JSON.stringify(nullish)} -> ${r2.status}`);
+    }
+  }
+  const tCases = [
+    { action: "invite", email: "a@example.com" },
+    { action: "invite" },
+    { action: "accept" },
+    { action: "reject" },
+    { action: "set_role", role: "admin" },
+    { action: "remove_member" },
+  ];
+  for (const b of tCases) {
+    let r;
+    try { r = await T(u, "PATCH", "/api/teams", b); } catch (e) { assert.fail(`teams ${JSON.stringify(b)} threw: ${e.message}`); }
+    assert.equal(r.status, 400, `teams ${JSON.stringify(b)} -> ${r.status}`);
+  }
+  // A body that is not an object stays a clean 400 too.
+  assert.equal((await P(u, "PATCH", "/api/projects", [])).status, 400);
+  assert.equal((await T(u, "PATCH", "/api/teams", null)).status, 400);
+});
+
+// ---- 3. object/array/boolean description and body ------------------------------------------------
+await check("non-string description/body is stored as null (never a 500) and over-long text is a 400", async () => {
+  const u = await makeUser("textfields@example.com", "Text");
+  const bads = [{}, [], true, { a: 1 }, [1, 2], 5];
+  for (const bad of bads) {
+    const label = JSON.stringify(bad);
+    let r;
+    try { r = await P(u, "POST", "/api/projects", { name: `Text ${label}`, description: bad }); } catch (e) { assert.fail(`create description=${label} threw: ${e.message}`); }
+    assert.equal(r.status, 201, `create description=${label}`);
+    assert.equal(r.data.project.description, null);
+    const pid = r.data.project.id;
+    assert.equal((await P(u, "PATCH", "/api/projects", { action: "update", id: pid, description: "keep me" })).status, 200);
+    const up = await P(u, "PATCH", "/api/projects", { action: "update", id: pid, description: bad });
+    assert.equal(up.status, 200, `update description=${label}`);
+    assert.equal(up.data.project.description, null);
+    const tk = await P(u, "POST", "/api/projects", { action: "task", project_id: pid, title: "t", body: bad });
+    assert.equal(tk.status, 201, `task body=${label}`);
+    assert.equal(db.raw.prepare("SELECT body FROM project_tasks WHERE id = ?").get(tk.data.id).body, null);
+    const tk2 = await P(u, "POST", "/api/projects", { action: "task", project_id: pid, title: "t2", description: bad });
+    assert.equal(tk2.status, 201, `task description=${label}`);
+    const tu = await P(u, "PATCH", "/api/projects", { action: "task_update", task_id: tk.data.id, body: bad });
+    assert.equal(tu.status, 200, `task_update body=${label}`);
+    const tu2 = await P(u, "PATCH", "/api/projects", { action: "task_update", task_id: tk.data.id, description: bad });
+    assert.equal(tu2.status, 200, `task_update description=${label}`);
+    assert.equal(db.raw.prepare("SELECT body FROM project_tasks WHERE id = ?").get(tk.data.id).body, null);
+  }
+  const pid = (await P(u, "POST", "/api/projects", { name: "Limits", description: "x".repeat(10000) })).data.project?.id;
+  assert.ok(pid, "a description at the limit is accepted");
+  const tooLong = "x".repeat(10001);
+  assert.equal((await P(u, "POST", "/api/projects", { name: "Too long", description: tooLong })).status, 400);
+  assert.equal((await P(u, "PATCH", "/api/projects", { action: "update", id: pid, description: tooLong })).status, 400);
+  assert.equal((await P(u, "POST", "/api/projects", { action: "task", project_id: pid, title: "t", body: tooLong })).status, 400);
+  const t1 = (await P(u, "POST", "/api/projects", { action: "task", project_id: pid, title: "t" })).data.id;
+  assert.equal((await P(u, "PATCH", "/api/projects", { action: "task_update", task_id: t1, body: tooLong })).status, 400);
+});
+
+// ---- 4. due lookups never truncate silently -------------------------------------------------------
+{
+  const day = 86400000;
+  const insertTask = (project, userId, title, due) =>
+    db.raw
+      .prepare("INSERT INTO project_tasks (id, project_id, assigned_user_id, title, status, position, created_by, due_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(uid("ptask"), project, userId, title, "open", 0, userId, due, nowIso(), nowIso());
+  const monDY = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const trunc = await makeUser("trunc@example.com", "Trunc");
+  const tp = (await P(trunc, "POST", "/api/projects", { name: "Many dues" })).data.project.id;
+  for (let i = 0; i < 520; i++) insertTask(tp, trunc.id, `future-${i}`, new Date(Date.now() + (400 + i) * day).toISOString());
+  insertTask(tp, trunc.id, "junk-whenever", "whenever");
+  insertTask(tp, trunc.id, "junk-task5", "task 5");
+  insertTask(tp, trunc.id, "legacy-overdue", monDY(new Date(Date.now() - 3 * day)));
+  await check("520 far-future tasks cannot hide legacy junk rows or a legacy overdue row (and the response says whether it truncated)", async () => {
+    const r = await P(trunc, "GET", "/api/projects?action=due&days=7");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.tasks.map((t) => t.title), ["legacy-overdue"]);
+    assert.deepEqual(r.data.needs_valid_due.map((t) => t.title).sort(), ["junk-task5", "junk-whenever"]);
+    assert.equal(typeof r.data.truncated, "boolean", "truncated is always present");
+    assert.equal(r.data.truncated, false, "nothing that could be due in this window was cut off");
+  });
+  const many = await makeUser("manydue@example.com", "Many");
+  const mp = (await P(many, "POST", "/api/projects", { name: "Many soon" })).data.project.id;
+  for (let i = 0; i < 520; i++) insertTask(mp, many.id, `soon-${String(i).padStart(3, "0")}`, new Date(Date.now() + 3600000 + i * 60000).toISOString());
+  for (let i = 0; i < 25; i++) insertTask(mp, many.id, `junk-${i}`, `whenever ${i}`);
+  await check("more due tasks than the caps: truncated is true for tasks and for needs_valid_due, earliest first", async () => {
+    const r = await P(many, "GET", "/api/projects?action=due&days=7");
+    assert.equal(r.data.tasks.length, 100);
+    assert.equal(r.data.tasks[0].title, "soon-000");
+    assert.equal(r.data.needs_valid_due.length, 20);
+    assert.equal(r.data.truncated, true);
+    assert.equal(r.data.tasks_truncated, true);
+    assert.equal(r.data.needs_valid_due_truncated, true);
+  });
+  await check("the daily briefing carries the same truncated flags", async () => {
+    const ctx = await gatherBriefingContext(db, { id: many.id, name: "Many" }, { mode: "morning", timeZone: "UTC", dayKey: "2026-12-22", weather: null });
+    assert.equal(ctx.projectTasksTruncated, true);
+    assert.equal(ctx.projectTasksNeedingDateTruncated, true);
+    const quiet = await gatherBriefingContext(db, { id: trunc.id, name: "Trunc" }, { mode: "morning", timeZone: "UTC", dayKey: "2026-12-22", weather: null });
+    assert.equal(quiet.projectTasksTruncated, false);
+    assert.equal(quiet.projectTasksNeedingDateTruncated, false);
+  });
+  await check("loadDueTasks reports truncation when the scan cap is hit", async () => {
+    const r = await loadDueTasks(db, many.id, { horizonMs: Date.now() + 7 * day, limit: 1000, needsLimit: 1000 });
+    assert.equal(r.truncated, true);
+    assert.ok(r.tasks.length >= 500 - 1, `scanned the earliest ${r.tasks.length}`);
+  });
+}
+
+// ---- 5. dueMs applies the same strictness as parseWhen -------------------------------------------
+await check("dueMs: V8-lenient junk and impossible dates are unreadable; known legacy shapes are still honoured", async () => {
+  for (const bad of ["5", "task 5", "2026", "soon", "2026-02-30", "2026-13-01", "2026-12-23T25:00:00Z", "13/45/2030", "02/30/2030", "Feb 30, 2030", "Dec 2026", "9999-12-31T23:59:59-23:59", "0000-01-01T00:00:00+23:59"]) {
+    assert.equal(dueMs(bad), null, `dueMs(${JSON.stringify(bad)}) must be null`);
+  }
+  assert.equal(dueMs("12/25/2030"), Date.UTC(2030, 11, 25, 23, 59, 59, 999));
+  assert.equal(dueMs("1/5/2031"), Date.UTC(2031, 0, 5, 23, 59, 59, 999));
+  assert.equal(dueMs("Dec 20, 2026"), Date.UTC(2026, 11, 20, 23, 59, 59, 999));
+  assert.equal(dueMs("December 20 2026"), Date.UTC(2026, 11, 20, 23, 59, 59, 999));
+  assert.equal(dueMs("2026-12-23 23:00:00"), Date.UTC(2026, 11, 23, 23, 0, 0));
+  assert.equal(dueMs("2026-12-23T23:09:02+14:00"), Date.UTC(2026, 11, 23, 9, 9, 2));
+  assert.equal(dueMs("2026-12-23"), Date.UTC(2026, 11, 23, 23, 59, 59, 999));
+  assert.equal(dueMs(""), null);
+  assert.equal(dueMs(null), null);
+});
+await check("tasks with '5', 'task 5' or 2026-02-30 are listed as needing a valid due date, never overdue or due", async () => {
+  const u = await makeUser("lenient@example.com", "Lenient");
+  const p = (await P(u, "POST", "/api/projects", { name: "Lenient" })).data.project.id;
+  for (const [title, due] of [["five", "5"], ["task-five", "task 5"], ["feb30", "2026-02-30"], ["slash", "12/25/2099"]]) {
+    const t = await P(u, "POST", "/api/projects", { action: "task", project_id: p, title, assigned_user_id: u.id });
+    db.raw.prepare("UPDATE project_tasks SET due_at = ? WHERE id = ?").run(due, t.data.id);
+  }
+  const r = await P(u, "GET", "/api/projects?action=due&days=7");
+  assert.deepEqual(r.data.tasks, [], "none of them is due or overdue");
+  assert.deepEqual(r.data.needs_valid_due.map((t) => t.title).sort(), ["feb30", "five", "task-five"]);
+  const detail = await P(u, "GET", `/api/projects?id=${p}`);
+  const flags = Object.fromEntries(detail.data.tasks.map((t) => [t.title, t.overdue]));
+  assert.deepEqual(flags, { five: false, "task-five": false, feb30: false, slash: false });
+});
+
+// ---- 6. parseWhen cannot store a non-canonical extended-year string ------------------------------
+await check("parseWhen rejects years outside 0000-9999 after normalising the offset", async () => {
+  assert.equal(parseWhen("9999-12-31T23:59:59-23:59").ok, false);
+  assert.equal(parseWhen("0000-01-01T00:00:00+23:59").ok, false);
+  assert.deepEqual(parseWhen("9999-12-31T23:59:59Z"), { ok: true, value: "9999-12-31T23:59:59.000Z" });
+  assert.deepEqual(parseWhen("9999-12-31T23:59:59-00:00"), { ok: true, value: "9999-12-31T23:59:59.000Z" });
+  const u = await makeUser("year9999@example.com", "Year");
+  const r = await P(u, "POST", "/api/projects", { name: "Y", deadline: "9999-12-31T23:59:59-23:59" });
+  assert.equal(r.status, 400);
+});
+
+// ---- 7. member_remove audit list is exact; invite_team pages through big rosters --------------------
+await check("member_remove: a task assigned between the lookup and the removal is still unassigned and listed in the audit row", async () => {
+  const owner = await makeUser("rmowner@example.com", "RmOwner");
+  const mate = await makeUser("rmmate@example.com", "RmMate");
+  const proj = (await P(owner, "POST", "/api/projects", { name: "Race" })).data.project.id;
+  await addTo(owner, proj, mate, "member");
+  const memberRow = db.raw.prepare("SELECT id FROM project_members WHERE project_id = ? AND user_id = ?").get(proj, mate.id).id;
+  const first = (await P(owner, "POST", "/api/projects", { action: "task", project_id: proj, title: "before", assigned_user_id: mate.id })).data.id;
+  let late = null;
+  db.beforeBatch = () => {
+    db.beforeBatch = null;
+    late = uid("ptask");
+    db.raw
+      .prepare("INSERT INTO project_tasks (id, project_id, assigned_user_id, title, status, position, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(late, proj, mate.id, "late", "open", 0, mate.id, nowIso(), nowIso());
+  };
+  try {
+    assert.equal((await P(owner, "PATCH", "/api/projects", { action: "member_remove", project_id: proj, member_id: memberRow })).status, 200);
+  } finally {
+    db.beforeBatch = null;
+  }
+  assert.ok(late, "the concurrent write ran");
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM project_tasks WHERE project_id = ? AND assigned_user_id = ?").get(proj, mate.id).n, 0, "no task stays assigned to the removed member");
+  const meta = JSON.parse(db.raw.prepare("SELECT meta_json FROM audit_logs WHERE action = 'project.member_remove' AND resource_id = ?").get(proj).meta_json);
+  assert.deepEqual([...meta.unassigned_task_ids].sort(), [first, late].sort(), "the audit list is exactly the tasks that were unassigned");
+});
+await check("member_remove with no assigned tasks at lookup still leaves nothing assigned and records an empty list", async () => {
+  const owner = await makeUser("rmowner2@example.com", "RmOwner2");
+  const mate = await makeUser("rmmate2@example.com", "RmMate2");
+  const proj = (await P(owner, "POST", "/api/projects", { name: "Race2" })).data.project.id;
+  await addTo(owner, proj, mate, "member");
+  const memberRow = db.raw.prepare("SELECT id FROM project_members WHERE project_id = ? AND user_id = ?").get(proj, mate.id).id;
+  let late = null;
+  db.beforeBatch = () => {
+    db.beforeBatch = null;
+    late = uid("ptask");
+    db.raw
+      .prepare("INSERT INTO project_tasks (id, project_id, assigned_user_id, title, status, position, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(late, proj, mate.id, "late", "open", 0, mate.id, nowIso(), nowIso());
+  };
+  try {
+    assert.equal((await P(owner, "PATCH", "/api/projects", { action: "member_remove", project_id: proj, member_id: memberRow })).status, 200);
+  } finally {
+    db.beforeBatch = null;
+  }
+  assert.equal(db.raw.prepare("SELECT assigned_user_id FROM project_tasks WHERE id = ?").get(late).assigned_user_id, null);
+  const meta = JSON.parse(db.raw.prepare("SELECT meta_json FROM audit_logs WHERE action = 'project.member_remove' AND resource_id = ?").get(proj).meta_json);
+  assert.deepEqual(meta.unassigned_task_ids, [late]);
+});
+await check("invite_team pages through rosters over 200 (and says so when it stops at its ceiling)", async () => {
+  const lead = await makeUser("biglead@example.com", "BigLead");
+  const team = (await T(lead, "POST", "/api/teams", { name: "Huge" })).data.id;
+  const N = 1100;
+  const t = nowIso();
+  db.raw.exec("BEGIN");
+  for (let i = 0; i < N; i++) {
+    const uidv = uid("user");
+    const email = `huge${i}@example.com`;
+    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(uidv, email, `H${i}`, "x", "y", t, t);
+    db.raw.prepare("INSERT INTO team_members (id,team_id,user_id,role,invited_email,status,created_at) VALUES (?,?,?,?,?,?,?)").run(uid("tm"), team, uidv, "member", email, "active", t);
+  }
+  db.raw.exec("COMMIT");
+  const small = (await P(lead, "POST", "/api/projects", { name: "Huge project", team_id: team })).data.project.id;
+  const r = await P(lead, "PATCH", "/api/projects", { action: "invite_team", project_id: small });
+  assert.equal(r.status, 200);
+  assert.ok(r.data.invited > 200, `invited ${r.data.invited} (the old cap was 200)`);
+  assert.equal(r.data.invited + r.data.skipped >= 1000, true);
+  assert.equal(typeof r.data.truncated, "boolean");
+  assert.equal(r.data.truncated, N > 1000, "truncated reports a roster larger than the ceiling");
+  const pending = db.raw.prepare("SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND status = 'pending'").get(small).n;
+  assert.equal(pending, r.data.invited);
+  const mid = await makeUser("midlead@example.com", "MidLead");
+  const midTeam = (await T(mid, "POST", "/api/teams", { name: "Mid" })).data.id;
+  const t2 = nowIso();
+  for (let i = 0; i < 450; i++) {
+    const uidv = uid("user");
+    const email = `mid${i}@example.com`;
+    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(uidv, email, `M${i}`, "x", "y", t2, t2);
+    db.raw.prepare("INSERT INTO team_members (id,team_id,user_id,role,invited_email,status,created_at) VALUES (?,?,?,?,?,?,?)").run(uid("tm"), midTeam, uidv, "member", email, "active", t2);
+  }
+  const mp = (await P(mid, "POST", "/api/projects", { name: "Mid project", team_id: midTeam })).data.project.id;
+  const mr = await P(mid, "PATCH", "/api/projects", { action: "invite_team", project_id: mp });
+  assert.deepEqual({ invited: mr.data.invited, skipped: mr.data.skipped, truncated: mr.data.truncated }, { invited: 450, skipped: 0, truncated: false });
+});
+
+// ---- 8. emails escape user-controlled text ---------------------------------------------------------
+async function captureEmails(fn) {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    await fn();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  return sent;
+}
+await check("reminder emails escape the title and body", async () => {
+  const u = await makeUser("remind@example.com", "Remind");
+  const evil = `<img src=x onerror=alert(1)> & "q"`;
+  db.raw
+    .prepare("INSERT INTO reminders (id,user_id,title,body,due_at,status,channel,notify_email,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .run(uid("rem"), u.id, evil, `<script>alert(2)</script>`, "2020-01-01T00:00:00.000Z", "pending", "in_app", "remind@example.com", nowIso(), nowIso());
+  const sent = await captureEmails(() => dispatchDueReminders(db, { RESEND_API_KEY: "test-key", EMAIL_FROM: "AmberOne <a@example.com>" }, u));
+  assert.equal(sent.length, 1, "one email was sent");
+  const html = sent[0].body.html;
+  assert.ok(!/<img|<script/i.test(html), `raw markup in reminder email: ${html}`);
+  assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;"), html);
+  assert.ok(html.includes("&lt;script&gt;alert(2)&lt;/script&gt;"), html);
+});
+await check("password-reset emails escape the user's name", async () => {
+  const u = await makeUser("resetme@example.com", "x");
+  db.raw.prepare("UPDATE users SET name = ? WHERE id = ?").run(`<script>alert(1)</script>"><img src=x onerror=1>`, u.id);
+  const request = new Request("https://amberone.test/api/auth/forgot-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "resetme@example.com" }) });
+  const sent = await captureEmails(async () => {
+    const res = await forgotPasswordPost({ request, env: { DB: db, RESEND_API_KEY: "test-key", EMAIL_FROM: "AmberOne <a@example.com>" } });
+    assert.equal(res.status, 200);
+  });
+  assert.equal(sent.length, 1, "one email was sent");
+  const html = sent[0].body.html;
+  assert.ok(!/<script|<img/i.test(html), `raw markup in reset email: ${html}`);
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=1&gt;"), html);
+  assert.ok(/href="https:\/\/amberone\.test\/reset-password\?token=[^"<>]+"/.test(html), "the reset link is intact");
+});
+
+// ---- 10. CSP follow-up note ----------------------------------------------------------------------------
+await check("docs/CSP-FOLLOWUP.md documents the script-src gap with the real inline-script page count", async () => {
+  const doc = fs.readFileSync(path.join(ROOT, "docs/CSP-FOLLOWUP.md"), "utf8");
+  const all = [...rootHtml(), ...listHtml("dashboard")];
+  const pages = all
+    .filter((f) => pageScripts(fs.readFileSync(path.join(ROOT, f), "utf8")).some((s) => s.trim()));
+  assert.ok(pages.length > 20);
+  assert.ok(doc.includes(`${pages.length} pages`), `CSP-FOLLOWUP.md should state "${pages.length} pages" with inline scripts`);
+  assert.ok(/nonce/i.test(doc) && /unsafe-inline/i.test(doc), "explains the nonce migration and the unsafe-inline gap");
 });
 
 console.log("");

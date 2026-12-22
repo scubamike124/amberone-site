@@ -136,7 +136,7 @@
               btn.disabled = false;
               return;
             }
-            location.href = data.redirectUrl;
+            if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
           };
         });
 

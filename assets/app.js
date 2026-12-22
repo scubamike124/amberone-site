@@ -34,10 +34,51 @@ window.AmberOne = {
     return new URLSearchParams(location.search).get(name);
   },
 
+  /**
+   * A post-login / post-action destination taken from the query string. Only a same-site absolute path is
+   * accepted ("/dashboard/projects?id=1"): javascript:, data:, absolute URLs, "//host", "/\\host" and paths
+   * with control characters (browsers strip a tab or newline, turning "/<TAB>/host" into "//host") all fall back.
+   */
+  safeNext(value, fallback = "/dashboard/") {
+    const text = typeof value === "string" ? value : "";
+    return /^\/(?![/\\])/.test(text) && !/[\u0000-\u001f\u007f]/.test(text) ? text : fallback;
+  },
+
+  /**
+   * A destination returned by the server (Stripe checkout/portal, an OAuth redirect): a same-site path or an
+   * https URL without credentials. Returns the URL, or null when it is anything else (javascript:, data:, http:).
+   */
+  safeUrl(value) {
+    if (typeof value !== "string") return null;
+    const text = value.trim();
+    if (!text) return null;
+    if (this.safeNext(text, null) !== null) return text;
+    try {
+      const u = new URL(text);
+      if (u.protocol !== "https:" || u.username || u.password) return null;
+      return u.href;
+    } catch {
+      return null;
+    }
+  },
+
+  /** safeUrl for an href attribute (in-page "#fragment" links allowed): "#" when the value is not a safe destination. */
+  safeHref(value) {
+    if (typeof value === "string" && /^#[\w-]*$/.test(value)) return value;
+    return this.safeUrl(value) ?? "#";
+  },
+
+  /** Navigate to a server-supplied destination if (and only if) it is safe. Returns false when it was refused. */
+  navigate(value) {
+    if (this.safeUrl(value) === null) return false;
+    location.assign(this.safeUrl(value));
+    return true;
+  },
+
   async requireAuth(redirect = "/login") {
     const { res, data } = await this.api("/api/auth/me");
     if (!res.ok || !data.user) {
-      location.href = `${redirect}?next=${encodeURIComponent(location.pathname + location.search)}`;
+      location.href = `${this.safeNext(redirect, "/login")}?next=${encodeURIComponent(location.pathname + location.search)}`;
       return null;
     }
     if (data.user.isBeta) {
@@ -113,7 +154,7 @@ window.AmberOne = {
       }
       throw new Error(data.error || "Checkout unavailable");
     }
-    location.href = data.url;
+    if (!this.navigate(data.url)) throw new Error("Checkout returned an unexpected address");
   },
 
   mountTalk() {

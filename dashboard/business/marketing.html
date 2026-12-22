@@ -277,7 +277,7 @@
           AmberOne.showBanner(banner, data.error || "Could not start Instagram connect.", "err");
           return;
         }
-        location.href = data.redirectUrl;
+        if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
       };
       document.getElementById("connect-nd").onclick = async () => {
         const { res, data } = await AmberOne.api("/api/connected-services", { method: "POST", body: JSON.stringify({ toolkit: "nextdoor" }) });
@@ -285,7 +285,7 @@
           AmberOne.showBanner(banner, data.error || "Could not start Nextdoor connect.", "err");
           return;
         }
-        location.href = data.redirectUrl;
+        if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
       };
       document.getElementById("connect-tt").onclick = async () => {
         const { res, data } = await AmberOne.api("/api/connected-services", { method: "POST", body: JSON.stringify({ toolkit: "tiktok" }) });
@@ -293,7 +293,7 @@
           AmberOne.showBanner(banner, data.error || "Could not start TikTok connect.", "err");
           return;
         }
-        location.href = data.redirectUrl;
+        if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
       };
 
       loadBrief();

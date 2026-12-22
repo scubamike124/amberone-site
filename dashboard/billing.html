@@ -85,7 +85,7 @@
           AmberOne.showBanner(banner, portal.data.error || "Portal unavailable", "err");
           return;
         }
-        location.href = portal.data.url;
+        if (!AmberOne.navigate(portal.data.url)) AmberOne.showBanner(banner, "Portal returned an unexpected address", "err");
       };
     })();
   </script>

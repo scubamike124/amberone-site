@@ -12,7 +12,7 @@ import {
   uid,
   writeAudit,
 } from "../_lib/core.js";
-import { normalizeBodyIds } from "../_lib/ids.js";
+import { normalizeBodyIds, requireBodyIds, textOrNull } from "../_lib/ids.js";
 import { isPastDue, loadDueTasks, parseWhen } from "../_lib/project-due.js";
 import { userIsTeamMember } from "../_lib/team-gate.js";
 
@@ -20,6 +20,24 @@ const ASSIGNABLE_ROLES = new Set(["admin", "member", "viewer"]);
 const TASK_STATUS = new Set(["open", "done", "reopened"]);
 const PROJECT_STATUS = new Set(["active", "on_hold", "completed", "archived"]);
 const ID_FIELDS = ["id", "project_id", "task_id", "member_id", "team_id", "assigned_user_id"];
+
+/** Longest description / task body accepted (characters). Longer text is a 400, never silently cut. */
+const MAX_TEXT = 10000;
+
+/** Id fields each action cannot run without (an array = at least one of those names). */
+const REQUIRED_IDS = {
+  invite: ["project_id"],
+  invite_team: ["project_id"],
+  accept: ["member_id"],
+  reject: ["member_id"],
+  member_role: ["project_id", "member_id"],
+  member_remove: ["project_id", "member_id"],
+  update: [["id", "project_id"]],
+  task: ["project_id"],
+  task_update: [["task_id", "id"]],
+  comment: ["project_id"],
+  message: ["project_id"],
+};
 
 const has = (body, key) => Object.prototype.hasOwnProperty.call(body, key);
 
@@ -108,6 +126,9 @@ async function notifyProjectMembers(db, projectId, exceptUserId, payload) {
 }
 
 const INVITE_CHUNK = 50;
+/** invite_team reads the roster this many people per query, and invites at most MAX_TEAM_INVITE per request. */
+const TEAM_PAGE = 200;
+const MAX_TEAM_INVITE = 1000;
 
 const chunk = (list, size) => {
   const out = [];
@@ -239,11 +260,15 @@ export async function onRequest(context) {
       const days = Math.min(365, Math.max(0, Number.isNaN(parsedDays) ? 7 : parsedDays));
       const now = Date.now();
       // Due times are computed in JS (project-due.js), the same rule as the overdue flag, not by SQL string comparison.
-      const { tasks, needsValidDue } = await loadDueTasks(db, user.id, { horizonMs: now + days * 86400000, limit: 100 });
+      const due = await loadDueTasks(db, user.id, { horizonMs: now + days * 86400000, limit: 100 });
       return json({
         days,
-        tasks: tasks.map((t) => ({ ...t, overdue: taskOverdue(t) })),
-        needs_valid_due: needsValidDue,
+        tasks: due.tasks.map((t) => ({ ...t, overdue: taskOverdue(t) })),
+        needs_valid_due: due.needsValidDue,
+        // True when a list was capped or a scan hit its limit: the lists are then the earliest part, not everything.
+        truncated: due.truncated,
+        tasks_truncated: due.tasksTruncated,
+        needs_valid_due_truncated: due.needsValidDueTruncated,
       });
     }
 
@@ -271,12 +296,18 @@ export async function onRequest(context) {
     const idError = normalizeBodyIds(body, ID_FIELDS);
     if (idError) return json({ error: idError }, 400);
     const action = String(body.action || (method === "POST" && !body.id ? "create" : "") || "");
+    if (REQUIRED_IDS[action]) {
+      const missing = requireBodyIds(body, REQUIRED_IDS[action]);
+      if (missing) return json({ error: missing }, 400);
+    }
 
     if (action === "create" || (method === "POST" && !body.action && !body.id && body.name)) {
       const name = String(body.name || "").trim();
       if (!name) return json({ error: "name is required" }, 400);
       const deadline = parseWhen(body.deadline);
       if (!deadline.ok) return json({ error: "deadline must be a valid date" }, 400);
+      const description = textOrNull(body.description);
+      if (description && description.length > MAX_TEXT) return json({ error: `description must be at most ${MAX_TEXT} characters` }, 400);
       const teamId = body.team_id || null;
       if (teamId && !(await userIsTeamMember(db, user.id, teamId))) {
         return json({ error: "You can only link a project to a team you belong to" }, 403);
@@ -287,7 +318,7 @@ export async function onRequest(context) {
         .prepare(
           "INSERT INTO projects (id, owner_user_id, team_id, name, description, deadline, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
         )
-        .bind(id, user.id, teamId, name.slice(0, 200), body.description || null, deadline.value, "active", now, now)
+        .bind(id, user.id, teamId, name.slice(0, 200), description, deadline.value, "active", now, now)
         .run();
       await db
         .prepare(
@@ -322,27 +353,36 @@ export async function onRequest(context) {
       if (!project?.team_id) return json({ error: "This project is not linked to a team" }, 400);
       // The inviter must still belong to the team whose roster is being invited.
       if (!(await userIsTeamMember(db, user.id, project.team_id))) return json({ error: "Not found" }, 404);
-      const people = await db
-        .prepare(
-          `SELECT u.email FROM team_members tm JOIN users u ON u.id = tm.user_id
-           WHERE tm.team_id = ? AND tm.status = 'active' AND u.id != ? LIMIT 200`,
-        )
-        .bind(project.team_id, user.id)
-        .all();
-      const { invited, skipped } = await inviteEmails(db, {
-        projectId: project.id,
-        emails: (people.results || []).map((row) => normalizeEmail(row.email)),
-        role: "member",
-        inviter: user,
-      });
+      // Page through the whole roster (the old single query silently stopped at 200 people), up to a ceiling that
+      // keeps the D1 calls of one request bounded; `truncated` says when the roster was larger than that.
+      const emails = [];
+      let truncated = false;
+      for (let offset = 0; ; offset += TEAM_PAGE) {
+        const page = await db
+          .prepare(
+            `SELECT u.email FROM team_members tm JOIN users u ON u.id = tm.user_id
+             WHERE tm.team_id = ? AND tm.status = 'active' AND u.id != ? ORDER BY u.id LIMIT ${TEAM_PAGE} OFFSET ?`,
+          )
+          .bind(project.team_id, user.id, offset)
+          .all();
+        const rows = page.results || [];
+        for (const row of rows) emails.push(normalizeEmail(row.email));
+        if (emails.length > MAX_TEAM_INVITE) {
+          truncated = true;
+          emails.length = MAX_TEAM_INVITE;
+          break;
+        }
+        if (rows.length < TEAM_PAGE) break;
+      }
+      const { invited, skipped } = await inviteEmails(db, { projectId: project.id, emails, role: "member", inviter: user });
       await writeAudit(db, {
         userId: user.id,
         action: "project.invite_team",
         resourceType: "project",
         resourceId: project.id,
-        meta: { invited, skipped },
+        meta: { invited, skipped, truncated },
       });
-      return json({ invited, skipped });
+      return json({ invited, skipped, truncated });
     }
 
     if (action === "accept" || action === "reject") {
@@ -406,33 +446,38 @@ export async function onRequest(context) {
         }
       }
       // Status change (not delete) keeps the audit trail; the person can be re-invited later.
-      let unassignedTaskIds = [];
-      if (target.user_id) {
-        const affected = await db
-          .prepare("SELECT id FROM project_tasks WHERE project_id = ? AND assigned_user_id = ?")
-          .bind(body.project_id, target.user_id)
-          .all();
-        unassignedTaskIds = (affected.results || []).map((r) => r.id);
-      }
       // One D1 batch (a single transaction): the removal, the unassignment and its audit row all happen or none do.
+      // The audit row is an INSERT ... SELECT that runs BEFORE the unassignment inside the same transaction, so its
+      // unassigned_task_ids are exactly the rows the UPDATE then clears (a task assigned a moment earlier or later
+      // can neither be missed in the list nor left assigned to the removed member).
       const removal = [db.prepare("UPDATE project_members SET status = 'removed' WHERE id = ?").bind(target.id)];
-      if (unassignedTaskIds.length) {
+      const auditAction = isSelf ? "project.member_leave" : "project.member_remove";
+      if (target.user_id) {
         removal.push(
+          db
+            .prepare(
+              `INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, meta_json, created_at)
+               VALUES (?, ?, ?, 'project', ?, json_object(
+                 'member_id', ?, 'user_id', ?,
+                 'unassigned_task_ids', json((SELECT json_group_array(id) FROM project_tasks WHERE project_id = ? AND assigned_user_id = ?))
+               ), ?)`,
+            )
+            .bind(uid("audit"), user.id, auditAction, body.project_id, target.id, target.user_id, body.project_id, target.user_id, nowIso()),
           db
             .prepare("UPDATE project_tasks SET assigned_user_id = NULL, updated_at = ? WHERE project_id = ? AND assigned_user_id = ?")
             .bind(nowIso(), body.project_id, target.user_id),
         );
+      } else {
+        removal.push(
+          auditStatement(db, {
+            userId: user.id,
+            action: auditAction,
+            resourceType: "project",
+            resourceId: body.project_id,
+            meta: { member_id: target.id, user_id: null, unassigned_task_ids: [] },
+          }),
+        );
       }
-      removal.push(
-        auditStatement(db, {
-          userId: user.id,
-          action: isSelf ? "project.member_leave" : "project.member_remove",
-          resourceType: "project",
-          resourceId: body.project_id,
-          // The unassigned task ids (and their previous assignee) let the removal be undone.
-          meta: { member_id: target.id, user_id: target.user_id || null, unassigned_task_ids: unassignedTaskIds },
-        }),
-      );
       await db.batch(removal);
       return json({ ok: true, status: "removed" });
     }
@@ -452,8 +497,10 @@ export async function onRequest(context) {
         vals.push(name.slice(0, 200));
       }
       if (has(body, "description")) {
+        const description = textOrNull(body.description);
+        if (description && description.length > MAX_TEXT) return json({ error: `description must be at most ${MAX_TEXT} characters` }, 400);
         sets.push("description = ?");
-        vals.push(body.description || null);
+        vals.push(description);
       }
       if (has(body, "deadline")) {
         const deadline = parseWhen(body.deadline);
@@ -482,6 +529,8 @@ export async function onRequest(context) {
       if (!title) return json({ error: "title is required" }, 400);
       const due = parseWhen(body.due_at ?? body.deadline);
       if (!due.ok) return json({ error: "due_at must be a valid date" }, 400);
+      const taskBody = textOrNull(body.body) ?? textOrNull(body.description);
+      if (taskBody && taskBody.length > MAX_TEXT) return json({ error: `body must be at most ${MAX_TEXT} characters` }, 400);
       const assignee = body.assigned_user_id || null;
       if (assignee && !(await isActiveMember(db, body.project_id, assignee))) {
         return json({ error: "Tasks can only be assigned to active project members" }, 400);
@@ -492,7 +541,7 @@ export async function onRequest(context) {
         .prepare(
           "INSERT INTO project_tasks (id, project_id, assigned_user_id, title, body, due_at, status, position, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
-        .bind(id, body.project_id, assignee, title.slice(0, 200), body.body || body.description || null, due.value, "open", Number(body.position) || 0, user.id, now, now)
+        .bind(id, body.project_id, assignee, title.slice(0, 200), taskBody, due.value, "open", Number(body.position) || 0, user.id, now, now)
         .run();
       await db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").bind(now, body.project_id).run();
       await writeAudit(db, { userId: user.id, action: "project.task_create", resourceType: "project", resourceId: body.project_id, meta: { task_id: id } });
@@ -525,8 +574,10 @@ export async function onRequest(context) {
         vals.push(title.slice(0, 200));
       }
       if (has(body, "body") || has(body, "description")) {
+        const taskBody = textOrNull(has(body, "body") ? body.body : body.description);
+        if (taskBody && taskBody.length > MAX_TEXT) return json({ error: `body must be at most ${MAX_TEXT} characters` }, 400);
         sets.push("body = ?");
-        vals.push((has(body, "body") ? body.body : body.description) || null);
+        vals.push(taskBody);
       }
       if (has(body, "due_at")) {
         const due = parseWhen(body.due_at);
@@ -574,7 +625,7 @@ export async function onRequest(context) {
     if (action === "comment") {
       const member = await requireMember(db, body.project_id, user);
       if (!member || member.role === "viewer") return json({ error: "Not found" }, 404);
-      const text = String(body.body || "").trim();
+      const text = (textOrNull(body.body) ?? "").trim();
       if (!text) return json({ error: "body is required" }, 400);
       if (body.task_id) {
         const own = await db
@@ -600,7 +651,7 @@ export async function onRequest(context) {
     if (action === "message") {
       const member = await requireMember(db, body.project_id, user);
       if (!member || member.role === "viewer") return json({ error: "Not found" }, 404);
-      const text = String(body.body || "").trim();
+      const text = (textOrNull(body.body) ?? "").trim();
       if (!text) return json({ error: "body is required" }, 400);
       const id = uid("pmsg");
       await db
