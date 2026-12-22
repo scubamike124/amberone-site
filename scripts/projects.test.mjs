@@ -524,9 +524,8 @@ await check("AmberOne.esc escapes markup for text and attribute contexts (and to
   assert.equal(esc("a&b"), "a&amp;b");
 });
 
-// Dashboard pages not scanned. calendar.html belongs to the calendar extraction (PR #7), which is edited
-// elsewhere; it is listed so the exclusion is visible and a reviewer can remove it once that lands.
-const XSS_SCAN_EXCLUDED = new Set(["dashboard/calendar.html"]);
+// Dashboard pages not scanned: none. (calendar.html is covered; see also the render probe below.)
+const XSS_SCAN_EXCLUDED = new Set();
 const listHtml = (dir) =>
   fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? listHtml(path.join(dir, e.name)) : e.name.endsWith(".html") ? [path.join(dir, e.name)] : [],
@@ -689,6 +688,34 @@ await check("no dashboard page interpolates server text into HTML without AmberO
   }
   assert.ok(templatesSeen > 60, `scanner saw only ${templatesSeen} HTML templates; the parser is not reading the pages`);
   assert.deepEqual(findings, [], `unescaped interpolations:\n${findings.join("\n")}`);
+});
+await check("calendar page renders hostile event text and errors inert (render probe)", async () => {
+  const html = fs.readFileSync(path.join(ROOT, "dashboard/calendar.html"), "utf8");
+  const script = pageScripts(html).find((x) => /loadEvents/.test(x));
+  assert.ok(script, "calendar page script found");
+  const evil = "<img src=x onerror=1>";
+  const nodes = {};
+  const el = (id) => (nodes[id] ??= { id, value: "", innerHTML: "", textContent: "", hidden: false, checked: false, dataset: {}, focus() {}, reset() {} });
+  const events = [{ id: `7"><img src=x onerror=1>`, user_id: "u1", title: evil, description: evil, location: evil, attendees: JSON.stringify([{ name: evil }]), recurrence: evil, starts_at: "2026-12-25T10:00:00.000Z", visibility: "shared" }];
+  const run = async (apiResult) => {
+    const sandbox = {
+      document: { getElementById: el, querySelectorAll: () => [] },
+      AmberOne: { esc: loadEsc(), requireAuth: async () => ({ id: "u1" }), api: async () => apiResult, showBanner() {} },
+      console, Date, JSON, String, Number, Boolean, Array, encodeURIComponent,
+    };
+    vm.runInNewContext(`(function(){ ${script} })()`, sandbox);
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    return nodes["events-list"].innerHTML;
+  };
+  const list = await run({ res: { ok: true }, data: { events } });
+  assert.ok(list.includes("&lt;img src=x onerror=1&gt;"), "title text is shown escaped");
+  assert.ok(!list.includes(evil), `raw markup reached innerHTML: ${list}`);
+  assert.ok(!/<img/i.test(list), "no <img element is created");
+  const attrs = [...list.matchAll(/data-(?:edit|delete)="([^"]*)"/g)].map((m) => m[1]);
+  assert.equal(attrs.length, 2, "edit and delete attributes stay well-formed (no attribute breakout)");
+  assert.ok(attrs.every((v) => !/[<>]/.test(v)), "attribute values hold no raw angle brackets");
+  const err = await run({ res: { ok: false }, data: { error: evil } });
+  assert.ok(!/<img/i.test(err) && err.includes("&lt;img"), `error text rendered inert: ${err}`);
 });
 await check("notifications and dashboard home escape notification title and body", async () => {
   for (const f of ["dashboard/notifications.html", "dashboard/index.html"]) {
