@@ -86,7 +86,7 @@
       async function loadNotes() {
         const { res, data } = await AmberOne.api("/api/notes");
         if (!res.ok) {
-          document.getElementById("notes-list").innerHTML = `<p class="empty-state">${data.error || "Could not load notes."}</p>`;
+          document.getElementById("notes-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load notes.")}</p>`;
           return;
         }
         const notes = data.notes || [];
@@ -95,11 +95,11 @@
               .map(
                 (n) => `<li class="list-item">
                   <div class="meta-col">
-                    <strong>${n.title || "Untitled"}</strong>
-                    <span class="sub">${(n.body || "").replace(/</g, "&lt;")}</span>
+                    <strong>${AmberOne.esc(n.title || "Untitled")}</strong>
+                    <span class="sub">${AmberOne.esc(n.body)}</span>
                   </div>
                   <div class="row-actions">
-                    <button class="btn btn-ghost btn-sm" data-delete-note="${n.id}">Delete</button>
+                    <button class="btn btn-ghost btn-sm" data-delete-note="${AmberOne.esc(n.id)}">Delete</button>
                   </div>
                 </li>`,
               )
@@ -123,7 +123,7 @@
       async function loadLists() {
         const { res, data } = await AmberOne.api("/api/lists");
         if (!res.ok) {
-          document.getElementById("lists-panel").innerHTML = `<p class="empty-state">${data.error || "Could not load lists."}</p>`;
+          document.getElementById("lists-panel").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load lists.")}</p>`;
           return;
         }
         const lists = data.lists || [];
@@ -140,23 +140,23 @@
           blocks.push(`<div class="list-block" style="margin-bottom:1.25rem;padding-bottom:1rem;border-bottom:1px solid var(--line)">
             <div style="display:flex;justify-content:space-between;gap:0.75rem;align-items:center;margin-bottom:0.5rem">
               <div>
-                <strong>${list.title}</strong>
-                <span class="sub"> · ${list.kind}</span>
+                <strong>${AmberOne.esc(list.title)}</strong>
+                <span class="sub"> · ${AmberOne.esc(list.kind)}</span>
               </div>
-              <button class="btn btn-ghost btn-sm" data-delete-list="${list.id}">Delete list</button>
+              <button class="btn btn-ghost btn-sm" data-delete-list="${AmberOne.esc(list.id)}">Delete list</button>
             </div>
             <ul class="list">${items
               .map(
                 (item) => `<li class="list-item">
                   <label style="display:flex;gap:0.5rem;align-items:center;flex:1">
-                    <input type="checkbox" data-toggle-item="${item.id}" ${item.checked ? "checked" : ""} />
-                    <span style="${item.checked ? "text-decoration:line-through;opacity:0.65" : ""}">${String(item.text || "").replace(/</g, "&lt;")}</span>
+                    <input type="checkbox" data-toggle-item="${AmberOne.esc(item.id)}" ${item.checked ? "checked" : ""} />
+                    <span style="${item.checked ? "text-decoration:line-through;opacity:0.65" : ""}">${AmberOne.esc(item.text)}</span>
                   </label>
-                  <button class="btn btn-ghost btn-sm" data-delete-item="${item.id}">Remove</button>
+                  <button class="btn btn-ghost btn-sm" data-delete-item="${AmberOne.esc(item.id)}">Remove</button>
                 </li>`,
               )
               .join("") || `<li class="empty-state">No items yet.</li>`}</ul>
-            <form data-add-item="${list.id}" style="display:flex;gap:0.5rem;margin-top:0.75rem">
+            <form data-add-item="${AmberOne.esc(list.id)}" style="display:flex;gap:0.5rem;margin-top:0.75rem">
               <input class="field" style="margin:0" name="text" placeholder="Add item…" required />
               <button class="btn btn-primary btn-sm" type="submit">Add</button>
             </form>

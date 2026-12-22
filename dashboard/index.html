@@ -477,7 +477,7 @@
   <script>
     (function () {
       const empty = (title, hint) =>
-        `<div class="empty-state"><strong>${title}</strong>${hint ? `<div class="empty-hint">${hint}</div>` : ""}</div>`;
+        `<div class="empty-state"><strong>${AmberOne.esc(title)}</strong>${hint ? `<div class="empty-hint">${AmberOne.esc(hint)}</div>` : ""}</div>`;
 
       const fmtTime = (iso) => {
         if (!iso) return "";
@@ -548,14 +548,14 @@
           statusEl.className = "ao-status is-ok";
           statusEl.textContent = data.cached ? "Cached" : "Fresh";
           document.getElementById("briefing-body").innerHTML =
-            `<p class="briefing-body">${String(b.summary || "No data yet.").replace(/</g, "&lt;")}</p>`;
+            `<p class="briefing-body">${AmberOne.esc(b.summary || "No data yet.")}</p>`;
 
           const ctx = b.context || {};
           const chips = [];
           if (ctx.events?.length != null) chips.push(`<span class="chip"><strong>${ctx.events.length}</strong> events</span>`);
           if (ctx.reminders?.length != null) chips.push(`<span class="chip"><strong>${ctx.reminders.length}</strong> reminders</span>`);
           if (ctx.notes?.length != null) chips.push(`<span class="chip"><strong>${ctx.notes.length}</strong> notes</span>`);
-          if (weather) chips.push(`<span class="chip">${weather.summary || "Weather"}</span>`);
+          if (weather) chips.push(`<span class="chip">${AmberOne.esc(weather.summary || "Weather")}</span>`);
           const chipEl = document.getElementById("briefing-chips");
           if (chips.length) { chipEl.hidden = false; chipEl.innerHTML = chips.join(""); }
         }
@@ -581,45 +581,45 @@
         document.getElementById("today-meta").textContent = `${events.length} today · ${fmtTime(data.generatedAt)}`;
         document.getElementById("today-events").innerHTML =
           listHtml(events, (e) =>
-            `<li class="list-item"><div class="meta-col"><strong>${e.title}</strong><span class="sub">${fmtClock(e.starts_at)}${e.location ? " · " + e.location : ""}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(e.title)}</strong><span class="sub">${fmtClock(e.starts_at)}${AmberOne.esc(e.location ? " · " + e.location : "")}</span></div></li>`,
           ) || empty("No data yet.", "Nothing scheduled today.");
 
         const upcoming = data.calendar?.upcoming || [];
         document.getElementById("calendar-preview").innerHTML =
           listHtml(upcoming, (e) =>
-            `<li class="list-item"><div class="meta-col"><strong>${e.title}</strong><span class="sub">${fmtTime(e.starts_at)}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(e.title)}</strong><span class="sub">${fmtTime(e.starts_at)}</span></div></li>`,
           ) || empty("No data yet.", "No upcoming events this week.");
 
         const reminders = data.reminders?.pending || [];
         document.getElementById("reminders-meta").textContent = `${reminders.length} pending`;
         document.getElementById("pending-reminders").innerHTML =
           listHtml(reminders, (r) =>
-            `<li class="list-item"><div class="meta-col"><strong>${r.title}</strong><span class="sub">Due ${fmtTime(r.due_at)}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(r.title)}</strong><span class="sub">Due ${fmtTime(r.due_at)}</span></div></li>`,
           ) || empty("No data yet.", "No pending reminders.");
 
         const notifications = data.notifications?.unread || [];
         document.getElementById("notif-meta").textContent = `${notifications.length} unread`;
         document.getElementById("unread-notifications").innerHTML =
           listHtml(notifications, (n) =>
-            `<li class="list-item is-unread"><div class="meta-col"><strong>${n.title}</strong><span class="sub">${n.body || fmtTime(n.created_at)}</span></div></li>`,
+            `<li class="list-item is-unread"><div class="meta-col"><strong>${AmberOne.esc(n.title)}</strong><span class="sub">${AmberOne.esc(n.body || fmtTime(n.created_at))}</span></div></li>`,
           ) || empty("No data yet.", "You're all caught up.");
 
         const tasks = data.tasks?.items || [];
         document.getElementById("tasks-body").innerHTML =
           listHtml(tasks, (t) =>
-            `<li class="list-item"><div class="meta-col"><strong>${t.text}</strong><span class="sub">${t.list_title || "List"}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(t.text)}</strong><span class="sub">${AmberOne.esc(t.list_title || "List")}</span></div></li>`,
           ) || empty("No data yet.", "No open tasks on your lists.");
 
         const notes = data.notes?.items || [];
         document.getElementById("notes-body").innerHTML =
           listHtml(notes, (n) =>
-            `<li class="list-item"><div class="meta-col"><strong>${n.title || "Untitled"}</strong><span class="sub">${(n.body || "").slice(0, 80) || fmtTime(n.updated_at)}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(n.title || "Untitled")}</strong><span class="sub">${AmberOne.esc((n.body || "").slice(0, 80) || fmtTime(n.updated_at))}</span></div></li>`,
           ) || empty("No data yet.", "Notes you save will appear here.");
 
         const memories = data.memories?.items || [];
         document.getElementById("memories-body").innerHTML =
           listHtml(memories, (m) =>
-            `<li class="list-item"><div class="meta-col"><strong>${m.title || m.kind}</strong><span class="sub">${(m.content || "").slice(0, 90)} · ${fmtTime(m.updated_at)}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(m.title || m.kind)}</strong><span class="sub">${AmberOne.esc((m.content || "").slice(0, 90))} · ${fmtTime(m.updated_at)}</span></div></li>`,
           ) || empty("No data yet.", "Tell Amber something to remember.");
 
         const conns = data.connections?.items || [];
@@ -628,7 +628,7 @@
         document.getElementById("conn-meta").textContent = `${conns.length} linked · GCal ${gcal ? "on" : "off"} · Gmail ${gmail ? "on" : "off"}`;
         document.getElementById("connections-body").innerHTML = conns.length
           ? `<ul class="list">${conns.map((c) =>
-              `<li class="list-item"><div class="meta-col"><strong>${c.toolkit}</strong><span class="sub">${c.status}</span></div><span class="ao-status ${/active/i.test(c.status) ? "is-ok" : "is-warn"}">${c.status}</span></li>`,
+              `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(c.toolkit)}</strong><span class="sub">${AmberOne.esc(c.status)}</span></div><span class="ao-status ${/active/i.test(c.status) ? "is-ok" : "is-warn"}">${AmberOne.esc(c.status)}</span></li>`,
             ).join("")}</ul>`
           : empty("No data yet.", "Connect Google Calendar or Gmail to unlock sync.");
 
@@ -639,52 +639,52 @@
         document.getElementById("api-status-pill").className = `ao-status ${apiScore >= 80 ? "is-ok" : apiScore >= 50 ? "is-warn" : "is-danger"}`;
         document.getElementById("api-progress").style.width = `${apiScore}%`;
         document.getElementById("api-body").innerHTML = `<ul class="list">${Object.entries(apis)
-          .map(([k, v]) => `<li class="list-item"><div class="meta-col"><strong>${k}</strong></div><span class="ao-status ${v ? "is-ok" : "is-danger"}">${v ? "Ready" : "Missing"}</span></li>`)
+          .map(([k, v]) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(k)}</strong></div><span class="ao-status ${v ? "is-ok" : "is-danger"}">${v ? "Ready" : "Missing"}</span></li>`)
           .join("")}</ul>`;
 
         const biz = data.health?.business || {};
         document.getElementById("business-body").innerHTML = `
           <ul class="list">
-            <li class="list-item"><div class="meta-col"><strong>Plan</strong><span class="sub">${biz.plan || "None yet"}</span></div></li>
-            <li class="list-item"><div class="meta-col"><strong>Subscription</strong><span class="sub">${biz.subscriptionStatus || "none"}</span></div></li>
-            <li class="list-item"><div class="meta-col"><strong>Upcoming appointments</strong><span class="sub">${biz.appointments ?? 0}</span></div></li>
+            <li class="list-item"><div class="meta-col"><strong>Plan</strong><span class="sub">${AmberOne.esc(biz.plan || "None yet")}</span></div></li>
+            <li class="list-item"><div class="meta-col"><strong>Subscription</strong><span class="sub">${AmberOne.esc(biz.subscriptionStatus || "none")}</span></div></li>
+            <li class="list-item"><div class="meta-col"><strong>Upcoming appointments</strong><span class="sub">${AmberOne.esc(biz.appointments ?? 0)}</span></div></li>
           </ul>`;
 
         document.getElementById("website-body").innerHTML = `
           <ul class="list">
-            <li class="list-item"><div class="meta-col"><strong>${data.health?.website?.label || "AmberOne"}</strong><span class="sub">Edge: Cloudflare Pages</span></div><span class="ao-status is-ok">Live</span></li>
+            <li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(data.health?.website?.label || "AmberOne")}</strong><span class="sub">Edge: Cloudflare Pages</span></div><span class="ao-status is-ok">Live</span></li>
             <li class="list-item"><div class="meta-col"><strong>HTTPS</strong><span class="sub">TLS terminated at edge</span></div><span class="ao-status is-ok">OK</span></li>
           </ul>`;
 
         const autos = data.automations?.items || [];
         document.getElementById("automations-body").innerHTML =
           listHtml(autos, (a) =>
-            `<li class="list-item"><div class="meta-col"><strong>${a.title}</strong><span class="sub">${a.enabled ? "Enabled" : "Disabled"}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(a.title)}</strong><span class="sub">${a.enabled ? "Enabled" : "Disabled"}</span></div></li>`,
           ) || empty("No data yet.", "Automation engine coming soon — schemas are ready.");
 
         const convos = data.conversations?.items || [];
         document.getElementById("conversations-body").innerHTML =
           listHtml(convos, (c) =>
-            `<li class="list-item"><div class="meta-col"><strong>${c.title || "Conversation"}</strong><span class="sub">${fmtTime(c.updated_at)}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(c.title || "Conversation")}</strong><span class="sub">${fmtTime(c.updated_at)}</span></div></li>`,
           ) || empty("No data yet.", "Start talking to Amber above.");
 
         const learning = data.learning?.items || [];
         document.getElementById("learning-body").innerHTML =
           listHtml(learning, (l) =>
-            `<li class="list-item"><div class="meta-col"><strong>${l.title}</strong><span class="sub">${l.summary || fmtTime(l.at)}</span></div></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(l.title)}</strong><span class="sub">${AmberOne.esc(l.summary || fmtTime(l.at))}</span></div></li>`,
           ) || empty("No data yet.", "As Amber learns preferences, they’ll show here.");
 
         const suggestions = data.suggestions || [];
         document.getElementById("suggest-status").textContent = `${suggestions.length}`;
         document.getElementById("suggestions-body").innerHTML = suggestions.length
           ? `<ol class="suggest-list">${suggestions.map((s, i) =>
-              `<li><span class="num">${i + 1}</span><div><a href="${s.href || "#"}">${s.text}</a></div></li>`,
+              `<li><span class="num">${i + 1}</span><div><a href="${AmberOne.esc(AmberOne.safeHref(s.href))}">${AmberOne.esc(s.text)}</a></div></li>`,
             ).join("")}</ol>`
           : empty("No data yet.", "Suggestions appear as Amber learns your week.");
 
         document.getElementById("briefing-actions").innerHTML = suggestions.slice(0, 3).length
           ? `<ol class="suggest-list">${suggestions.slice(0, 3).map((s, i) =>
-              `<li><span class="num">${i + 1}</span><div><a href="${s.href || "#"}">${s.text}</a></div></li>`,
+              `<li><span class="num">${i + 1}</span><div><a href="${AmberOne.esc(AmberOne.safeHref(s.href))}">${AmberOne.esc(s.text)}</a></div></li>`,
             ).join("")}</ol>`
           : "";
 
@@ -696,14 +696,14 @@
         opportunities.push({ t: "Explore industry skills marketplace", h: "/dashboard/marketplace" });
         document.getElementById("opportunity-body").innerHTML =
           `<ul class="list">${opportunities.map((o) =>
-            `<li class="list-item"><div class="meta-col"><strong>${o.t}</strong></div><a class="btn btn-ghost btn-sm" href="${o.h}">Go</a></li>`,
+            `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(o.t)}</strong></div><a class="btn btn-ghost btn-sm" href="${AmberOne.esc(AmberOne.safeHref(o.h))}">Go</a></li>`,
           ).join("")}</ul>`;
 
         const rev = data.revenue || {};
         document.getElementById("revenue-body").innerHTML = `
           <ul class="list">
-            <li class="list-item"><div class="meta-col"><strong>${rev.plan || "No plan"}</strong><span class="sub">${rev.note || rev.status}</span></div>
-              <span class="ao-status ${rev.plan ? "is-ok" : "is-warn"}">${rev.status || "none"}</span></li>
+            <li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(rev.plan || "No plan")}</strong><span class="sub">${AmberOne.esc(rev.note || rev.status)}</span></div>
+              <span class="ao-status ${rev.plan ? "is-ok" : "is-warn"}">${AmberOne.esc(rev.status || "none")}</span></li>
           </ul>`;
 
         document.getElementById("system-body").innerHTML = `
@@ -715,7 +715,7 @@
 
         document.getElementById("security-body").innerHTML = `
           <ul class="list">
-            <li class="list-item"><div class="meta-col"><strong>${data.health?.security?.label || "Session secured"}</strong></div><span class="ao-status is-ok">OK</span></li>
+            <li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(data.health?.security?.label || "Session secured")}</strong></div><span class="ao-status is-ok">OK</span></li>
             <li class="list-item"><div class="meta-col"><strong>HttpOnly session cookie</strong></div><span class="ao-status is-ok">OK</span></li>
           </ul>`;
 

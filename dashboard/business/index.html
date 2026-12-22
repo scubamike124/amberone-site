@@ -70,12 +70,12 @@
       const today = new Date().toISOString().slice(0, 10);
       const todayAppts = list.filter((a) => (a.starts_at || "").startsWith(today));
       document.getElementById("appts").innerHTML = todayAppts.length
-        ? `<ul class="list">${todayAppts.map((a) => `<li class="list-item"><div class="meta-col"><strong>${a.title}</strong><span class="sub">${(a.starts_at || "").slice(11, 16)}</span></div></li>`).join("")}</ul>`
+        ? `<ul class="list">${todayAppts.map((a) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(a.title)}</strong><span class="sub">${AmberOne.esc((a.starts_at || "").slice(11, 16))}</span></div></li>`).join("")}</ul>`
         : empty("No appointments today.");
       const { data: contacts } = await AmberOne.api("/api/crm");
       const c = Array.isArray(contacts) ? contacts : [];
       document.getElementById("customers").innerHTML = c.length
-        ? `<ul class="list">${c.slice(0, 5).map((x) => `<li class="list-item"><div class="meta-col"><strong>${x.name}</strong><span class="sub">${x.company || ""}</span></div></li>`).join("")}</ul>`
+        ? `<ul class="list">${c.slice(0, 5).map((x) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(x.name)}</strong><span class="sub">${AmberOne.esc(x.company || "")}</span></div></li>`).join("")}</ul>`
         : empty("No customers yet.");
     })();
   </script>

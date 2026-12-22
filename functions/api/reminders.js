@@ -1,4 +1,4 @@
-import { ensureSchema, getUserFromRequest, json, nowIso, readJson, uid, writeAudit } from "../_lib/core.js";
+import { ensureSchema, escapeHtml, getUserFromRequest, json, nowIso, readJson, uid, writeAudit } from "../_lib/core.js";
 
 async function sendResend({ apiKey, from, to, subject, html }) {
   try {
@@ -54,7 +54,7 @@ export async function dispatchDueReminders(db, env, user) {
           from: emailFrom,
           to: reminder.notify_email,
           subject: `Reminder: ${reminder.title}`,
-          html: `<p>${reminder.title}</p>${reminder.body ? `<p>${reminder.body}</p>` : ""}<p>Due: ${reminder.due_at}</p>`,
+          html: `<p>${escapeHtml(reminder.title)}</p>${reminder.body ? `<p>${escapeHtml(reminder.body)}</p>` : ""}<p>Due: ${escapeHtml(reminder.due_at)}</p>`,
         });
         emailed = result.ok;
       }

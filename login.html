@@ -50,8 +50,8 @@
         AmberOne.showBanner(banner, data.error || "Sign in failed", "err");
         return;
       }
-      const next = AmberOne.qs("next") || "/dashboard/";
-      location.href = next;
+      // ?next= is attacker-controllable: only a same-site absolute path is followed (no javascript:, //host or /\host).
+      location.href = AmberOne.safeNext(AmberOne.qs("next"));
     };
   </script>
 </body>

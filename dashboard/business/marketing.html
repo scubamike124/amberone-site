@@ -104,13 +104,13 @@
       function scoreHtml(score, attempts) {
         if (!score) return "";
         const cats = score.categories || {};
-        const rows = Object.entries(cats).map(([k, v]) => `<li>${k}: <strong>${v}</strong></li>`).join("");
+        const rows = Object.entries(cats).map(([k, v]) => `<li>${AmberOne.esc(k)}: <strong>${AmberOne.esc(v)}</strong></li>`).join("");
         const att = (attempts || [])
-          .map((a) => `<li>${a.kind} · ${a.total}/100 ${a.passed ? "pass" : "FAIL — regenerated"} — ${String(a.captionPreview || "").replace(/</g, "&lt;")}</li>`)
+          .map((a) => `<li>${AmberOne.esc(a.kind)} · ${AmberOne.esc(a.total)}/100 ${a.passed ? "pass" : "FAIL — regenerated"} — ${AmberOne.esc(a.captionPreview)}</li>`)
           .join("");
-        return `<p><strong>Quality ${score.total}/100</strong> ${score.passed ? "(pass)" : "(fail)"}</p>
+        return `<p><strong>Quality ${AmberOne.esc(score.total)}/100</strong> ${score.passed ? "(pass)" : "(fail)"}</p>
           <ul>${rows}</ul>
-          <p class="lede">${(score.reasons || []).join(" ")}</p>
+          <p class="lede">${AmberOne.esc((score.reasons || []).join(" "))}</p>
           <p><strong>Gate log</strong></p>
           <ul>${att}</ul>`;
       }
@@ -162,7 +162,7 @@
         updatePlatformNote();
         const posts = data.posts || [];
         document.getElementById("post-list").innerHTML = posts.length
-          ? `<ul class="list">${posts.map((p) => `<li class="list-item"><div class="meta-col"><strong>${String(p.platform)}</strong><span class="sub">${String(p.status)}${p.scheduled_at ? " · " + String(p.scheduled_at).slice(0, 16) : ""} · ${(p.caption || "").slice(0, 90)}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${posts.map((p) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(String(p.platform))}</strong><span class="sub">${AmberOne.esc(String(p.status))}${AmberOne.esc(p.scheduled_at ? " · " + String(p.scheduled_at).slice(0, 16) : "")} · ${AmberOne.esc((p.caption || "").slice(0, 90))}</span></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No drafts yet.</p>`;
       }
 
@@ -277,7 +277,7 @@
           AmberOne.showBanner(banner, data.error || "Could not start Instagram connect.", "err");
           return;
         }
-        location.href = data.redirectUrl;
+        if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
       };
       document.getElementById("connect-nd").onclick = async () => {
         const { res, data } = await AmberOne.api("/api/connected-services", { method: "POST", body: JSON.stringify({ toolkit: "nextdoor" }) });
@@ -285,7 +285,7 @@
           AmberOne.showBanner(banner, data.error || "Could not start Nextdoor connect.", "err");
           return;
         }
-        location.href = data.redirectUrl;
+        if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
       };
       document.getElementById("connect-tt").onclick = async () => {
         const { res, data } = await AmberOne.api("/api/connected-services", { method: "POST", body: JSON.stringify({ toolkit: "tiktok" }) });
@@ -293,7 +293,7 @@
           AmberOne.showBanner(banner, data.error || "Could not start TikTok connect.", "err");
           return;
         }
-        location.href = data.redirectUrl;
+        if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
       };
 
       loadBrief();

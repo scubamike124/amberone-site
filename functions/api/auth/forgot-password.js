@@ -1,5 +1,7 @@
 import {
 
+  escapeHtml,
+
   json,
 
   nowIso,
@@ -122,7 +124,7 @@ export async function onRequestPost(context) {
 
     const resetUrl = `${origin.protocol}//${origin.host}/reset-password?token=${encodeURIComponent(token)}`;
 
-    const html = `<p>Hi${user.name ? ` ${user.name}` : ""},</p><p>Reset your AmberOne password:</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>This link expires in 1 hour.</p>`;
+    const html = `<p>Hi${user.name ? ` ${escapeHtml(user.name)}` : ""},</p><p>Reset your AmberOne password:</p><p><a href="${escapeHtml(resetUrl)}">${escapeHtml(resetUrl)}</a></p><p>This link expires in 1 hour.</p>`;
 
 
 

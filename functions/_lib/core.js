@@ -27,21 +27,40 @@ export function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+/**
+ * Escape text for an HTML email body or attribute (the server-side twin of AmberOne.esc in assets/app.js).
+ * Every user-controlled value (names, reminder titles/bodies, project text) interpolated into email HTML goes through it.
+ */
+export function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }
 
-/** Best-effort in-app notification. Never throws. */
-export async function createNotification(db, { userId, kind = "info", title, body = null, href = null }) {
+/** The notification INSERT as an unexecuted statement (for db.batch), or null when it would be a no-op. */
+export function notificationStatement(db, { userId, kind = "info", title, body = null, href = null }, id = uid("notif")) {
   if (!db || !userId || !title) return null;
+  return db
+    .prepare(
+      "INSERT INTO notifications (id, user_id, kind, title, body, href, read_at, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+    )
+    .bind(id, userId, String(kind).slice(0, 40), String(title).slice(0, 200), body || null, href || null, nowIso());
+}
+
+/** Best-effort in-app notification. Never throws. */
+export async function createNotification(db, payload) {
+  const id = uid("notif");
   try {
-    const id = uid("notif");
-    await db
-      .prepare(
-        "INSERT INTO notifications (id, user_id, kind, title, body, href, read_at, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
-      )
-      .bind(id, userId, String(kind).slice(0, 40), String(title).slice(0, 200), body || null, href || null, nowIso())
-      .run();
+    const statement = notificationStatement(db, payload || {}, id);
+    if (!statement) return null;
+    await statement.run();
     return id;
   } catch {
     return null;
@@ -745,6 +764,8 @@ export async function ensureSchema(db) {
     "ALTER TABLE users ADD COLUMN password_iterations INTEGER",
     "ALTER TABLE users ADD COLUMN account_kind TEXT",
     "ALTER TABLE users ADD COLUMN beta_expires_at TEXT",
+    // Who created the task: the durable basis for the creator's delete right (an audit row is best-effort).
+    "ALTER TABLE project_tasks ADD COLUMN created_by TEXT",
     "ALTER TABLE social_posts ADD COLUMN quality_json TEXT",
     "ALTER TABLE social_posts ADD COLUMN brief_json TEXT",
     "ALTER TABLE social_posts ADD COLUMN attempts_json TEXT",
@@ -764,24 +785,20 @@ export async function ensureSchema(db) {
   ensureSchema._done = true;
 }
 
+/** The audit INSERT as an unexecuted statement, so a caller can put it inside a db.batch transaction. */
+export function auditStatement(db, { userId, action, resourceType = null, resourceId = null, meta = null }) {
+  return db
+    .prepare(
+      "INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(uid("audit"), userId || null, action, resourceType, resourceId, meta ? JSON.stringify(meta) : null, nowIso());
+}
+
 /** Record an audit trail entry. Never throws — audit failures must not break the primary action. */
-export async function writeAudit(db, { userId, action, resourceType = null, resourceId = null, meta = null }) {
-  if (!db || !action) return;
+export async function writeAudit(db, entry) {
+  if (!db || !entry?.action) return;
   try {
-    await db
-      .prepare(
-        "INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .bind(
-        uid("audit"),
-        userId || null,
-        action,
-        resourceType,
-        resourceId,
-        meta ? JSON.stringify(meta) : null,
-        nowIso(),
-      )
-      .run();
+    await auditStatement(db, entry).run();
   } catch {
     // audit logging is best-effort
   }

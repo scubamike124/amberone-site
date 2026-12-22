@@ -9,8 +9,18 @@ import {
   uid,
   writeAudit,
 } from "../_lib/core.js";
+import { normalizeBodyIds, requireBodyIds } from "../_lib/ids.js";
 
 const ROLES = new Set(["member", "admin"]);
+
+/** Id fields each PATCH action cannot run without; a missing id is a 400, not an undefined SQL bind (500). */
+const REQUIRED_IDS = {
+  invite: ["team_id"],
+  accept: ["member_id"],
+  reject: ["member_id"],
+  set_role: ["team_id", "member_id"],
+  remove_member: ["team_id", "member_id"],
+};
 
 async function notifyEmailUser(db, email, payload) {
   const row = await db.prepare("SELECT id FROM users WHERE email = ?").bind(normalizeEmail(email)).first();
@@ -87,6 +97,12 @@ export async function onRequest(context) {
 
   if (method === "PATCH") {
     const body = await request.json().catch(() => ({}));
+    const idError = normalizeBodyIds(body, ["team_id", "member_id"]);
+    if (idError) return json({ error: idError }, 400);
+    if (REQUIRED_IDS[body.action]) {
+      const missing = requireBodyIds(body, REQUIRED_IDS[body.action]);
+      if (missing) return json({ error: missing }, 400);
+    }
 
     if (body.action === "invite") {
       const owner = await db
@@ -96,14 +112,14 @@ export async function onRequest(context) {
       if (!owner) return json({ error: "Not found" }, 404);
       const email = normalizeEmail(body.email);
       if (!isValidEmail(email)) return json({ error: "A valid email address is required" }, 400);
-      const role = ROLES.has(String(body.role || "member")) ? String(body.role) : "member";
+      const role = ROLES.has(String(body.role || "member")) ? String(body.role || "member") : "member";
       const existing = await db
         .prepare(
           "SELECT id, status FROM team_members WHERE team_id = ? AND lower(invited_email) = lower(?) LIMIT 1",
         )
         .bind(body.team_id, email)
         .first();
-      if (existing && existing.status !== "rejected") {
+      if (existing && existing.status !== "rejected" && existing.status !== "removed") {
         return json({ error: "That person is already invited or is a member" }, 409);
       }
       const id = existing?.id || uid("tm");
@@ -156,6 +172,40 @@ export async function onRequest(context) {
       }
       await writeAudit(db, { userId: user.id, action: "team.invite_accept", resourceType: "team", resourceId: invite.team_id });
       return json({ ok: true, status: "active" });
+    }
+
+    if (body.action === "set_role" || body.action === "remove_member") {
+      const team = await db.prepare("SELECT id, owner_user_id FROM teams WHERE id = ?").bind(body.team_id).first();
+      const actor = team
+        ? await db
+            .prepare("SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND status = 'active' LIMIT 1")
+            .bind(team.id, user.id)
+            .first()
+        : null;
+      if (!team || !actor) return json({ error: "Not found" }, 404);
+      const target = await db
+        .prepare("SELECT * FROM team_members WHERE id = ? AND team_id = ? AND status IN ('active', 'pending')")
+        .bind(body.member_id, team.id)
+        .first();
+      if (!target) return json({ error: "Member not found" }, 404);
+      if (target.role === "owner" || target.user_id === team.owner_user_id) {
+        return json({ error: "The team owner cannot be changed or removed" }, 400);
+      }
+      const isOwner = team.owner_user_id === user.id;
+      if (body.action === "set_role") {
+        if (!isOwner) return json({ error: "Not found" }, 404);
+        const role = String(body.role || "");
+        if (!ROLES.has(role)) return json({ error: "role must be member or admin" }, 400);
+        await db.prepare("UPDATE team_members SET role = ? WHERE id = ?").bind(role, target.id).run();
+        await writeAudit(db, { userId: user.id, action: "team.set_role", resourceType: "team", resourceId: team.id, meta: { member_id: target.id, role } });
+        return json({ ok: true, role });
+      }
+      const isSelf = target.user_id === user.id;
+      if (!isOwner && !isSelf) return json({ error: "Only the team owner can remove other members" }, 403);
+      // Status change keeps the audit trail; the person can be re-invited later.
+      await db.prepare("UPDATE team_members SET status = 'removed' WHERE id = ?").bind(target.id).run();
+      await writeAudit(db, { userId: user.id, action: isSelf ? "team.leave" : "team.remove_member", resourceType: "team", resourceId: team.id, meta: { member_id: target.id } });
+      return json({ ok: true, status: "removed" });
     }
 
     return json({ error: "Unknown action" }, 400);

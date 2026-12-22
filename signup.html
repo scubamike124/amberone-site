@@ -93,7 +93,7 @@
   <script>
     const plan = AmberOne.qs("plan");
     const note = document.getElementById("plan-note");
-    if (plan) note.innerHTML = `Next: secure Stripe checkout for <strong>${plan}</strong>. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.`;
+    if (plan) note.innerHTML = `Next: secure Stripe checkout for <strong>${AmberOne.esc(plan)}</strong>. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.`;
     document.getElementById("signup-form").onsubmit = async (e) => {
       e.preventDefault();
       const banner = document.getElementById("banner");

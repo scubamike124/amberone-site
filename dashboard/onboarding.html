@@ -54,7 +54,7 @@
         const panel = document.getElementById("step-panel");
         if (current === "welcome") {
           panel.innerHTML = `
-            <h1>Welcome to AmberOne${user.name ? ", " + user.name : ""}</h1>
+            <h1>Welcome to AmberOne${AmberOne.esc(user.name ? ", " + user.name : "")}</h1>
             <p class="lede">One Assistant. One Place. One Life. Let's get Amber set up for you — it only takes a minute.</p>
             <button class="btn btn-primary btn-block" id="next">Get started</button>`;
           document.getElementById("next").onclick = async () => {
@@ -65,7 +65,7 @@
         } else if (current === "plan") {
           panel.innerHTML = `
             <h1>Your plan</h1>
-            <p class="lede">Current plan: <strong>${user.planSlug || "none yet"}</strong> (${user.subscriptionStatus || "none"}).</p>
+            <p class="lede">Current plan: <strong>${AmberOne.esc(user.planSlug || "none yet")}</strong> (${AmberOne.esc(user.subscriptionStatus || "none")}).</p>
             <p class="lede">You can start or change a plan anytime from Pricing — this isn't required to keep setting up Amber.</p>
             <div style="display:flex;gap:0.75rem;flex-wrap:wrap">
               <a class="btn btn-ghost" href="/pricing">View plans</a>
@@ -104,8 +104,8 @@
               <input type="radio" name="memlevel" value="off" /> Don't save memories yet
             </label>
             <label class="label" for="weather-city">City for weather (optional)</label>
-            <input class="field" id="weather-city" placeholder="e.g. San Diego" value="${prefs.weatherCity || ""}" />
-            <p class="sub" style="margin-bottom:1rem">Timezone detected: ${tz}</p>
+            <input class="field" id="weather-city" placeholder="e.g. San Diego" value="${AmberOne.esc(prefs.weatherCity || "")}" />
+            <p class="sub" style="margin-bottom:1rem">Timezone detected: ${AmberOne.esc(tz)}</p>
             <button class="btn btn-primary btn-block" id="next">Continue</button>`;
           document.getElementById("next").onclick = async () => {
             const level = document.querySelector('input[name="memlevel"]:checked').value;

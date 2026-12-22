@@ -73,7 +73,7 @@
         const { res, data } = await AmberOne.api(`/api/calendar?start=${today}T00:00:00&end=${today}T23:59:59`);
         const events = res.ok ? (Array.isArray(data) ? data : data.events || []) : [];
         document.getElementById("meetings").innerHTML = events.length
-          ? `<ul class="list">${events.map((ev) => `<li class="list-item"><div class="meta-col"><strong>${ev.title}</strong><span class="sub">${(ev.starts_at || "").slice(11, 16)}</span></div><button class="btn btn-ghost btn-sm" data-prep="${ev.id}">Prep</button></li>`).join("")}</ul>`
+          ? `<ul class="list">${events.map((ev) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(ev.title)}</strong><span class="sub">${AmberOne.esc((ev.starts_at || "").slice(11, 16))}</span></div><button class="btn btn-ghost btn-sm" data-prep="${AmberOne.esc(ev.id)}">Prep</button></li>`).join("")}</ul>`
           : empty("No meetings today.");
         document.querySelectorAll("[data-prep]").forEach((btn) => {
           btn.onclick = async () => {
@@ -89,7 +89,7 @@
           const { res, data } = await AmberOne.api("/api/gmail");
           const emails = res.ok ? (Array.isArray(data) ? data : data.emails || []) : [];
           document.getElementById("emails").innerHTML = emails.length
-            ? `<ul class="list">${emails.slice(0, 5).map((e) => `<li class="list-item"><div class="meta-col"><strong>${e.subject || "(no subject)"}</strong><span class="sub">${e.from || ""}</span></div></li>`).join("")}</ul>`
+            ? `<ul class="list">${emails.slice(0, 5).map((e) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(e.subject || "(no subject)")}</strong><span class="sub">${AmberOne.esc(e.from || "")}</span></div></li>`).join("")}</ul>`
             : empty("Connect Gmail to see emails.");
         } catch {
           document.getElementById("emails").innerHTML = empty("Gmail not connected.");
@@ -100,7 +100,7 @@
         const { res, data } = await AmberOne.api("/api/crm");
         const contacts = res.ok ? (Array.isArray(data) ? data : []) : [];
         document.getElementById("crm-preview").innerHTML = contacts.length
-          ? `<ul class="list">${contacts.slice(0, 5).map((c) => `<li class="list-item"><div class="meta-col"><strong>${c.name}</strong><span class="sub">${c.company || ""}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${contacts.slice(0, 5).map((c) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(c.name)}</strong><span class="sub">${AmberOne.esc(c.company || "")}</span></div></li>`).join("")}</ul>`
           : empty("No contacts yet.");
       }
 

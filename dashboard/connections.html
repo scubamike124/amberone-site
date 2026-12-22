@@ -73,7 +73,7 @@
       async function load() {
         const { res, data } = await AmberOne.api("/api/connected-services");
         if (!res.ok) {
-          document.getElementById("available-list").innerHTML = `<p class="empty-state">${data.error || "Could not load connections."}</p>`;
+          document.getElementById("available-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load connections.")}</p>`;
           document.getElementById("connected-list").innerHTML = "";
           return;
         }
@@ -95,10 +95,10 @@
               .map(
                 (t) => `<div class="connection-card">
                   <div>
-                    <strong>${t.label}</strong>
+                    <strong>${AmberOne.esc(t.label)}</strong>
                     <div class="sub" style="color:var(--sand-dim);font-size:0.85rem">${t.connectable || t.configured ? "Ready to connect" : "Coming soon — not yet configured"}</div>
                   </div>
-                  <button class="btn btn-primary btn-sm" data-connect="${t.toolkit}" ${t.connectable ? "" : "disabled"}>Connect</button>
+                  <button class="btn btn-primary btn-sm" data-connect="${AmberOne.esc(t.toolkit)}" ${t.connectable ? "" : "disabled"}>Connect</button>
                 </div>`,
               )
               .join("")
@@ -110,13 +110,13 @@
               .map(
                 (c) => `<div class="connection-card">
                   <div>
-                    <strong>${LABELS[c.toolkit] || c.toolkit}</strong>
+                    <strong>${AmberOne.esc(LABELS[c.toolkit] || c.toolkit)}</strong>
                     <div class="sub" style="color:var(--sand-dim);font-size:0.85rem">Linked ${new Date(c.createdAt).toLocaleDateString()}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:0.75rem">
-                    <span class="status-pill ${/active/i.test(c.status) ? "is-active" : "is-pending"}">${c.status}</span>
-                    ${c.toolkit === "googlecalendar" ? `<button class="btn btn-ghost btn-sm" data-sync="${c.id}">Sync now</button>` : ""}
-                    <button class="btn btn-ghost btn-sm" data-disconnect="${c.id}">Disconnect</button>
+                    <span class="status-pill ${/active/i.test(c.status) ? "is-active" : "is-pending"}">${AmberOne.esc(c.status)}</span>
+                    ${c.toolkit === "googlecalendar" ? `<button class="btn btn-ghost btn-sm" data-sync="${AmberOne.esc(c.id)}">Sync now</button>` : ""}
+                    <button class="btn btn-ghost btn-sm" data-disconnect="${AmberOne.esc(c.id)}">Disconnect</button>
                   </div>
                 </div>`,
               )
@@ -136,7 +136,7 @@
               btn.disabled = false;
               return;
             }
-            location.href = data.redirectUrl;
+            if (!AmberOne.navigate(data.redirectUrl)) AmberOne.showBanner(banner, "Connection returned an unexpected address", "err");
           };
         });
 
@@ -181,17 +181,17 @@
       async function loadGmailPreview() {
         const { res, data } = await AmberOne.api("/api/gmail?query=in:inbox&limit=8&profile=1");
         if (!res.ok) {
-          document.getElementById("gmail-preview").innerHTML = `<p class="empty-state">${data.error || "Could not load Gmail."}</p>`;
+          document.getElementById("gmail-preview").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load Gmail.")}</p>`;
           return;
         }
         const emails = data.emails || [];
-        const profileBit = data.profile?.emailAddress ? `<p class="sub">Account: ${data.profile.emailAddress}</p>` : "";
+        const profileBit = data.profile?.emailAddress ? `<p class="sub">Account: ${AmberOne.esc(data.profile.emailAddress)}</p>` : "";
         document.getElementById("gmail-preview").innerHTML =
           profileBit +
           (emails.length
             ? `<ul class="list">${emails
                 .map(
-                  (e) => `<li class="list-item"><div class="meta-col"><strong>${String(e.subject || "(no subject)").replace(/</g, "&lt;")}</strong><span class="sub">${String(e.from || "").replace(/</g, "&lt;")}${e.snippet ? " · " + String(e.snippet).replace(/</g, "&lt;") : ""}</span></div></li>`,
+                  (e) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(e.subject || "(no subject)")}</strong><span class="sub">${AmberOne.esc(e.from)}${e.snippet ? " · " + AmberOne.esc(e.snippet) : ""}</span></div></li>`,
                 )
                 .join("")}</ul>`
             : `<p class="empty-state">Inbox is empty for this query.</p>`);

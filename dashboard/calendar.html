@@ -115,6 +115,7 @@
       const user = await AmberOne.requireAuth();
       if (!user) return;
       const banner = document.getElementById("banner");
+      const esc = AmberOne.esc;
 
       const toLocal = (iso) => {
         if (!iso) return "";
@@ -144,7 +145,7 @@
       async function loadEvents() {
         const { res, data } = await AmberOne.api("/api/calendar");
         if (!res.ok) {
-          document.getElementById("events-list").innerHTML = `<p class="empty-state">${data.error || "Could not load events."}</p>`;
+          document.getElementById("events-list").innerHTML = `<p class="empty-state">${esc(data.error || "Could not load events.")}</p>`;
           return;
         }
         const events = data.events || [];
@@ -155,14 +156,14 @@
                 const people = peopleText(e.attendees);
                 return `<li class="list-item">
                   <div class="meta-col">
-                    <strong>${String(e.title || "").replace(/</g, "&lt;")}</strong>
-                    <span class="sub">${new Date(e.starts_at).toLocaleString()}${e.location ? " · " + String(e.location).replace(/</g, "&lt;") : ""}${e.recurrence ? " · repeats " + e.recurrence : ""}${e.visibility === "shared" ? " · shared" : " · private"}</span>
-                    ${people ? `<span class="sub">People: ${String(people).replace(/</g, "&lt;")}</span>` : ""}
-                    ${e.description ? `<span class="sub">${String(e.description).replace(/</g, "&lt;")}</span>` : ""}
+                    <strong>${esc(e.title)}</strong>
+                    <span class="sub">${new Date(e.starts_at).toLocaleString()}${e.location ? " · " + esc(e.location) : ""}${e.recurrence ? " · repeats " + esc(e.recurrence) : ""}${e.visibility === "shared" ? " · shared" : " · private"}</span>
+                    ${people ? `<span class="sub">People: ${esc(people)}</span>` : ""}
+                    ${e.description ? `<span class="sub">${esc(e.description)}</span>` : ""}
                   </div>
                   <div class="row-actions">
-                    ${mine ? `<button class="btn btn-ghost btn-sm" data-edit='${JSON.stringify({ id: e.id, title: e.title, starts_at: e.starts_at, ends_at: e.ends_at, location: e.location, description: e.description, attendees: people, recurrence: e.recurrence || "none", visibility: e.visibility || "private", all_day: e.all_day }).replace(/'/g, "&#39;")}'>Edit</button>` : ""}
-                    ${mine ? `<button class="btn btn-ghost btn-sm" data-delete="${e.id}">Delete</button>` : ""}
+                    ${mine ? `<button class="btn btn-ghost btn-sm" data-edit="${esc(JSON.stringify({ id: e.id, title: e.title, starts_at: e.starts_at, ends_at: e.ends_at, location: e.location, description: e.description, attendees: people, recurrence: e.recurrence || "none", visibility: e.visibility || "private", all_day: e.all_day }))}">Edit</button>` : ""}
+                    ${mine ? `<button class="btn btn-ghost btn-sm" data-delete="${esc(e.id)}">Delete</button>` : ""}
                   </div>
                 </li>`;
               })

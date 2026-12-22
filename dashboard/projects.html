@@ -34,6 +34,11 @@
           <div id="invites-list"></div>
         </div>
 
+        <div id="due-panel" class="panel" style="margin-bottom:1.25rem;display:none">
+          <h2>Assigned to you: due soon</h2>
+          <div id="due-list"></div>
+        </div>
+
         <div class="panel" style="margin-bottom:1.25rem">
           <h2>New project</h2>
           <form id="project-form">
@@ -43,6 +48,8 @@
             <textarea class="field" id="proj-desc" rows="3" placeholder="What this project is for"></textarea>
             <label class="label" for="proj-deadline">Deadline (optional)</label>
             <input class="field" id="proj-deadline" type="date" />
+            <label class="label" for="proj-team">Team (optional)</label>
+            <select class="field" id="proj-team"><option value="">No team</option></select>
             <button class="btn btn-primary" type="submit">Create project</button>
           </form>
         </div>
@@ -66,12 +73,15 @@
             </select>
             <button class="btn btn-primary" type="submit">Invite</button>
           </form>
+          <p><button class="btn btn-ghost btn-sm" id="invite-team-btn" type="button" hidden>Invite everyone on the linked team</button></p>
           <div id="members-list"></div>
 
           <h3>Tasks</h3>
           <form id="task-form" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem">
             <input class="field" id="task-title" required placeholder="New task" style="margin:0;flex:1;min-width:160px" />
             <input class="field" id="task-body" placeholder="Details" style="margin:0;flex:1;min-width:160px" />
+            <select class="field" id="task-assignee" style="margin:0;width:auto" aria-label="Assign to"><option value="">Unassigned</option></select>
+            <input class="field" id="task-due" type="date" aria-label="Due date" style="margin:0;width:auto" />
             <button class="btn btn-primary" type="submit">Add task</button>
           </form>
           <div id="tasks-list"></div>
@@ -108,6 +118,18 @@
       if (!user) return;
       const banner = document.getElementById("banner");
       let currentId = null;
+      const esc = AmberOne.esc;
+      const patch = (payload) => AmberOne.api("/api/projects", { method: "PATCH", body: JSON.stringify(payload) });
+
+      async function loadDue() {
+        const { res, data } = await AmberOne.api("/api/projects?action=due&days=7");
+        const tasks = res.ok ? data.tasks || [] : [];
+        const panel = document.getElementById("due-panel");
+        panel.style.display = tasks.length ? "" : "none";
+        document.getElementById("due-list").innerHTML = `<ul class="list">${tasks.map((t) =>
+          `<li class="list-item"><div class="meta-col"><strong>${esc(t.title)}</strong><span class="sub">${esc(t.project_name)} · due ${esc(String(t.due_at).slice(0, 10))}</span></div>
+            ${t.overdue ? '<span class="ao-status is-warn">overdue</span>' : ""}</li>`).join("")}</ul>`;
+      }
 
       async function loadInvites() {
         const { res, data } = await AmberOne.api("/api/projects?action=invites");
@@ -116,10 +138,10 @@
         if (!invites.length) { panel.style.display = "none"; return; }
         panel.style.display = "";
         document.getElementById("invites-list").innerHTML = `<ul class="list">${invites.map((i) =>
-          `<li class="list-item"><div class="meta-col"><strong>${i.project_name}</strong><span class="sub">${i.role}</span></div>
+          `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(i.project_name)}</strong><span class="sub">${AmberOne.esc(i.role)}</span></div>
             <div class="row-actions">
-              <button class="btn btn-primary btn-sm" data-accept="${i.id}">Accept</button>
-              <button class="btn btn-ghost btn-sm" data-reject="${i.id}">Decline</button>
+              <button class="btn btn-primary btn-sm" data-accept="${AmberOne.esc(i.id)}">Accept</button>
+              <button class="btn btn-ghost btn-sm" data-reject="${AmberOne.esc(i.id)}">Decline</button>
             </div></li>`).join("")}</ul>`;
         document.querySelectorAll("[data-accept]").forEach((btn) => {
           btn.onclick = async () => {
@@ -138,14 +160,15 @@
       async function loadProjects() {
         const { res, data } = await AmberOne.api("/api/projects");
         if (!res.ok) {
-          document.getElementById("project-list").innerHTML = `<p class="empty-state">${data.error || "Could not load projects."}</p>`;
+          document.getElementById("project-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load projects.")}</p>`;
           return;
         }
         const projects = data.projects || [];
         document.getElementById("project-list").innerHTML = projects.length
           ? `<ul class="list">${projects.map((p) =>
-              `<li class="list-item"><div class="meta-col"><strong>${String(p.name).replace(/</g,"&lt;")}</strong><span class="sub">${p.deadline || p.status}</span></div>
-                <div class="row-actions"><button class="btn btn-ghost btn-sm" data-open="${p.id}">Open</button></div></li>`).join("")}</ul>`
+              `<li class="list-item"><div class="meta-col"><strong>${esc(p.name)}</strong><span class="sub">${esc(p.deadline || p.status)}${p.deadline ? " · " + esc(p.status) : ""}</span></div>
+                ${p.overdue ? '<span class="ao-status is-warn">overdue</span>' : ""}
+                <div class="row-actions"><button class="btn btn-ghost btn-sm" data-open="${AmberOne.esc(p.id)}">Open</button></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No projects yet. Create one above.</p>`;
         document.querySelectorAll("[data-open]").forEach((btn) => {
           btn.onclick = () => openProject(btn.dataset.open);
@@ -162,32 +185,80 @@
         const p = data.project;
         document.getElementById("detail").hidden = false;
         document.getElementById("detail-name").textContent = p.name;
-        document.getElementById("detail-meta").textContent = `${p.description || ""} ${p.deadline ? " · due " + p.deadline : ""}`;
-        document.getElementById("members-list").innerHTML = `<ul class="list">${(data.members || []).map((m) =>
-          `<li class="list-item"><div class="meta-col"><strong>${m.invited_email || m.user_id}</strong><span class="sub">${m.role}</span></div><span class="ao-status ${m.status === "active" ? "is-ok" : "is-warn"}">${m.status}</span></li>`).join("")}</ul>`;
+        document.getElementById("detail-meta").textContent = `${p.description || ""} ${p.deadline ? " · due " + p.deadline : ""}${p.overdue ? " (overdue)" : ""} · status: ${p.status}`;
+        const me = data.member || {};
+        const manager = me.role === "owner" || me.role === "admin";
+        const canEdit = me.role !== "viewer";
+        const active = (data.members || []).filter((m) => m.status === "active" && m.user_id);
+        const nameOf = (uid) => (active.find((m) => m.user_id === uid) || {}).invited_email || "";
+        const assignee = document.getElementById("task-assignee");
+        assignee.innerHTML = '<option value="">Unassigned</option>' + active.map((m) => `<option value="${esc(m.user_id)}">${esc(m.invited_email || m.user_id)}</option>`).join("");
+        const teamBtn = document.getElementById("invite-team-btn");
+        teamBtn.hidden = !(manager && p.team_id);
+        teamBtn.onclick = async () => {
+          const { res: r, data: d } = await patch({ action: "invite_team", project_id: currentId });
+          AmberOne.showBanner(banner, r.ok ? `Invited ${d.invited} team member(s); ${d.skipped} already on the project.` : d.error || "Could not invite team", r.ok ? "ok" : "err");
+          openProject(currentId);
+        };
+        document.getElementById("members-list").innerHTML = `<ul class="list">${(data.members || []).filter((m) => m.status === "active" || m.status === "pending").map((m) => {
+          const isSelf = m.user_id === user.id;
+          const editable = m.role !== "owner" && manager && (me.role === "owner" || m.role !== "admin");
+          const roleSel = editable
+            ? `<select class="field" data-role="${esc(m.id)}" style="margin:0;width:auto" aria-label="Role">${["admin", "member", "viewer"].filter((r) => r !== "admin" || me.role === "owner").map((r) => `<option value="${r}"${r === m.role ? " selected" : ""}>${r}</option>`).join("")}</select>`
+            : "";
+          const removable = m.role !== "owner" && (isSelf || editable);
+          return `<li class="list-item"><div class="meta-col"><strong>${esc(m.invited_email || m.user_id)}</strong><span class="sub">${esc(m.role)}</span></div>
+            <div class="row-actions"><span class="ao-status ${m.status === "active" ? "is-ok" : "is-warn"}">${esc(m.status)}</span>${roleSel}
+            ${removable ? `<button class="btn btn-ghost btn-sm" data-remove="${esc(m.id)}">${isSelf ? "Leave" : m.status === "pending" ? "Cancel invite" : "Remove"}</button>` : ""}</div></li>`;
+        }).join("")}</ul>`;
+        document.querySelectorAll("[data-role]").forEach((sel) => {
+          sel.onchange = async () => {
+            const { res: r, data: d } = await patch({ action: "member_role", project_id: currentId, member_id: sel.dataset.role, role: sel.value });
+            if (!r.ok) AmberOne.showBanner(banner, d.error || "Could not change role", "err");
+            openProject(currentId);
+          };
+        });
+        document.querySelectorAll("[data-remove]").forEach((btn) => {
+          btn.onclick = async () => {
+            const { res: r, data: d } = await patch({ action: "member_remove", project_id: currentId, member_id: btn.dataset.remove });
+            if (!r.ok) { AmberOne.showBanner(banner, d.error || "Could not remove member", "err"); return; }
+            if (btn.textContent === "Leave") { currentId = null; document.getElementById("detail").hidden = true; loadProjects(); loadDue(); return; }
+            openProject(currentId);
+          };
+        });
         document.getElementById("tasks-list").innerHTML = (data.tasks || []).length
           ? `<ul class="list">${data.tasks.map((t) =>
-              `<li class="list-item"><div class="meta-col"><strong>${String(t.title).replace(/</g,"&lt;")}</strong><span class="sub">${t.status}${t.body ? " · " + String(t.body).replace(/</g,"&lt;") : ""}</span></div>
+              `<li class="list-item"><div class="meta-col"><strong>${esc(t.title)}</strong><span class="sub">${esc(t.status)}${t.due_at ? " · due " + esc(String(t.due_at).slice(0, 10)) : ""}${t.assigned_user_id ? " · " + esc(nameOf(t.assigned_user_id) || "assigned") : ""}${t.body ? " · " + esc(t.body) : ""}</span></div>
                 <div class="row-actions">
-                  ${t.status === "open" || t.status === "reopened" ? `<button class="btn btn-ghost btn-sm" data-done="${t.id}">Complete</button>` : `<button class="btn btn-ghost btn-sm" data-reopen="${t.id}">Reopen</button>`}
-                  <button class="btn btn-ghost btn-sm" data-deltask="${t.id}">Delete</button>
+                  ${t.overdue ? '<span class="ao-status is-warn">overdue</span>' : ""}
+                  ${canEdit ? `<select class="field" data-assign="${esc(t.id)}" style="margin:0;width:auto" aria-label="Assign task"><option value="">Unassigned</option>${active.map((m) => `<option value="${esc(m.user_id)}"${m.user_id === t.assigned_user_id ? " selected" : ""}>${esc(m.invited_email || m.user_id)}</option>`).join("")}</select>` : ""}
+                  ${t.status === "open" || t.status === "reopened" ? `<button class="btn btn-ghost btn-sm" data-done="${AmberOne.esc(t.id)}">Complete</button>` : `<button class="btn btn-ghost btn-sm" data-reopen="${AmberOne.esc(t.id)}">Reopen</button>`}
+                  <button class="btn btn-ghost btn-sm" data-deltask="${AmberOne.esc(t.id)}">Delete</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No tasks yet.</p>`;
         document.getElementById("files-list").innerHTML = (data.files || []).length
           ? `<ul class="list">${data.files.map((f) =>
-              `<li class="list-item"><div class="meta-col"><strong>${String(f.name).replace(/</g,"&lt;")}</strong><span class="sub">${f.size} bytes</span></div>
+              `<li class="list-item"><div class="meta-col"><strong>${esc(f.name)}</strong><span class="sub">${AmberOne.esc(f.size)} bytes</span></div>
                 <div class="row-actions">
-                  <a class="btn btn-ghost btn-sm" href="${f.url}">Download</a>
-                  <button class="btn btn-ghost btn-sm" data-delfile="${f.id}">Remove</button>
+                  <a class="btn btn-ghost btn-sm" href="${AmberOne.esc(AmberOne.safeHref(f.url))}">Download</a>
+                  <button class="btn btn-ghost btn-sm" data-delfile="${AmberOne.esc(f.id)}">Remove</button>
                 </div></li>`).join("")}</ul>`
           : `<p class="empty-state">No files attached yet.</p>`;
         document.getElementById("comments-list").innerHTML = (data.comments || []).length
-          ? `<ul class="list">${data.comments.map((c) => `<li class="list-item"><div class="meta-col"><span class="sub">${String(c.body).replace(/</g,"&lt;")}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${data.comments.map((c) => `<li class="list-item"><div class="meta-col"><span class="sub">${esc(c.body)}</span></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No comments yet.</p>`;
         document.getElementById("messages-list").innerHTML = (data.messages || []).length
-          ? `<ul class="list">${data.messages.map((m) => `<li class="list-item"><div class="meta-col"><span class="sub">${String(m.body).replace(/</g,"&lt;")}</span></div></li>`).join("")}</ul>`
+          ? `<ul class="list">${data.messages.map((m) => `<li class="list-item"><div class="meta-col"><span class="sub">${esc(m.body)}</span></div></li>`).join("")}</ul>`
           : `<p class="empty-state">No messages yet.</p>`;
 
+        document.querySelectorAll("[data-assign]").forEach((sel) => {
+          sel.onchange = async () => {
+            const { res: r, data: d } = await patch({ action: "task_update", task_id: sel.dataset.assign, assigned_user_id: sel.value || null });
+            if (!r.ok) AmberOne.showBanner(banner, d.error || "Could not assign task", "err");
+            openProject(currentId);
+            loadDue();
+          };
+        });
         document.querySelectorAll("[data-done]").forEach((btn) => {
           btn.onclick = async () => {
             await AmberOne.api("/api/projects", { method: "PATCH", body: JSON.stringify({ action: "task_update", task_id: btn.dataset.done, status: "done" }) });
@@ -222,6 +293,7 @@
             name: document.getElementById("proj-name").value.trim(),
             description: document.getElementById("proj-desc").value.trim(),
             deadline: document.getElementById("proj-deadline").value || null,
+            team_id: document.getElementById("proj-team").value || null,
           }),
         });
         if (!res.ok) {
@@ -265,6 +337,8 @@
             project_id: currentId,
             title: document.getElementById("task-title").value.trim(),
             body: document.getElementById("task-body").value.trim(),
+            assigned_user_id: document.getElementById("task-assignee").value || null,
+            due_at: document.getElementById("task-due").value || null,
           }),
         });
         if (!res.ok) {
@@ -316,8 +390,13 @@
         openProject(currentId);
       };
 
+      AmberOne.api("/api/teams").then(({ res, data }) => {
+        if (!res.ok || !Array.isArray(data)) return;
+        document.getElementById("proj-team").insertAdjacentHTML("beforeend", data.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join(""));
+      });
       loadInvites();
       loadProjects();
+      loadDue();
     })();
   </script>
 </body>

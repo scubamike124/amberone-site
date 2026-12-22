@@ -47,7 +47,7 @@
           method: "POST",
           body: JSON.stringify({ message: "Based on my recent calendar events and CRM interactions, suggest my top 3 follow-up actions for today. Be specific and actionable." }),
         });
-        el.innerHTML = `<div class="briefing-body">${(data.reply || data.content || "No suggestions available.").replace(/</g, "&lt;")}</div>`;
+        el.innerHTML = `<div class="briefing-body">${AmberOne.esc(data.reply || data.content || "No suggestions available.")}</div>`;
       }
       document.getElementById("regen").onclick = generate;
       generate();

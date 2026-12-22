@@ -65,7 +65,7 @@
       }
       const { res, data } = await AmberOne.api("/api/audit");
       if (!res.ok) {
-        document.getElementById("audit-list").innerHTML = `<p class="empty-state">${data.error || "Could not load activity."}</p>`;
+        document.getElementById("audit-list").innerHTML = `<p class="empty-state">${AmberOne.esc(data.error || "Could not load activity.")}</p>`;
         return;
       }
       const logs = data.logs || [];
@@ -74,7 +74,7 @@
             .slice(0, 20)
             .map(
               (l) =>
-                `<li class="list-item"><div class="meta-col"><strong>${String(l.action || "").replace(/</g, "&lt;")}</strong><span class="sub">${l.resource_type || ""}${l.resource_id ? " · " + l.resource_id : ""} · ${new Date(l.created_at).toLocaleString()}</span></div></li>`,
+                `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(l.action)}</strong><span class="sub">${AmberOne.esc(l.resource_type || "")}${AmberOne.esc(l.resource_id ? " · " + l.resource_id : "")} · ${new Date(l.created_at).toLocaleString()}</span></div></li>`,
             )
             .join("")}</ul>`
         : `<p class="empty-state">No activity yet.</p>`;

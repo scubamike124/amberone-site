@@ -332,3 +332,65 @@ CREATE INDEX IF NOT EXISTS idx_appointments_user ON appointments(user_id, starts
 CREATE INDEX IF NOT EXISTS idx_meeting_prep_user ON meeting_prep(user_id, calendar_event_id);
 CREATE INDEX IF NOT EXISTS idx_automations_user ON automations(user_id);
 CREATE INDEX IF NOT EXISTS idx_automation_runs ON automation_runs(automation_id);
+
+-- Project management (mirrors ensureSchema in functions/_lib/core.js; keeps fresh `db:migrate` databases in parity)
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  team_id TEXT,
+  name TEXT NOT NULL DEFAULT '',
+  description TEXT,
+  deadline TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_members (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  user_id TEXT,
+  role TEXT NOT NULL DEFAULT 'member',
+  invited_email TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_tasks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  assigned_user_id TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  body TEXT,
+  due_at TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  position INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_comments (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  task_id TEXT,
+  user_id TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_messages (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_project_members_project ON project_members(project_id);
+CREATE INDEX IF NOT EXISTS idx_project_members_user ON project_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_project_members_email ON project_members(invited_email);
+CREATE INDEX IF NOT EXISTS idx_project_tasks_project ON project_tasks(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_project_comments_project ON project_comments(project_id);
+CREATE INDEX IF NOT EXISTS idx_project_messages_project ON project_messages(project_id, created_at);
