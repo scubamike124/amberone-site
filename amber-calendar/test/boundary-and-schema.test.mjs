@@ -5,6 +5,7 @@ import path from "node:path";
 import { schemaSql } from "../scripts/gen-schema.mjs";
 import { SCHEMA_STATEMENTS } from "../functions/_lib/schema.js";
 import { newDb, addUser, call, req } from "./helpers.mjs";
+import { amberOneSchemaDb } from "./fixtures/amberone-db.mjs";
 import * as calendar from "../functions/api/calendar.js";
 import * as teams from "../functions/api/teams.js";
 import * as notifications from "../functions/api/notifications.js";
@@ -26,7 +27,7 @@ test("every statement applies cleanly to an empty database, twice (idempotent)",
   const db = await newDb();
   for (const s of SCHEMA_STATEMENTS) await db.prepare(s).run();
   const tables = db.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => r.name).sort();
-  assert.deepEqual(tables, ["audit_logs", "calendar_events", "connected_accounts", "migration_log", "notifications", "oauth_states", "password_resets", "reminder_attempts", "reminders", "sessions", "talk_usage", "team_members", "teams", "users"]);
+  assert.deepEqual(tables, ["audit_logs", "auth_attempts", "calendar_events", "connected_accounts", "email_usage", "migration_log", "notifications", "oauth_states", "password_resets", "reminder_attempts", "reminders", "sessions", "talk_delete_confirmations", "talk_usage", "team_members", "teams", "users"]);
 });
 
 test("schema: legacy_values_json exists on events and reminders, starts_at/due_at are nullable only for migration, native rows leave it NULL", async () => {
@@ -48,12 +49,8 @@ test("schema: legacy_values_json exists on events and reminders, starts_at/due_a
   assert.deepEqual([stored.starts_at, stored.legacy_values_json], ["2027-01-10T18:00:00.000Z", null]);
 });
 
-test("column parity: every AmberOne calendar, reminder, team and connection column exists here", { skip: !existsSync(path.join(root, "../functions/_lib/core.js")) }, async () => {
-  const core = await import("../../functions/_lib/core.js");
-  const { TestD1 } = await import("./helpers.mjs");
-  const theirs = new TestD1();
-  core.ensureSchema._done = false;
-  await core.ensureSchema(theirs);
+test("column parity: every AmberOne calendar, reminder, team and connection column exists here", async () => {
+  const theirs = amberOneSchemaDb();
   const ours = await newDb();
   const cols = (db, t) => db.rows(`PRAGMA table_info(${t})`).map((c) => c.name);
   // Deliberately not carried: billing and beta-account columns, and reminders.team_id (an unused ALTER in AmberOne;
@@ -84,8 +81,10 @@ test("boundary: product pages never present themselves as AmberOne", () => {
 });
 
 test("boundary: ?next= redirects only accept same-site paths", () => {
+  // behaviour (single slash, no backslash, no control characters) is exercised in review-fixes-2.test.mjs (defect 7)
   const appJs = readFileSync(path.join(root, "public/assets/app.js"), "utf8");
-  assert.match(appJs, /\^\\\/\(\?!\\\/\)/);
+  assert.match(appJs, /isSafeNext/);
+  assert.match(appJs, /this\.isSafeNext\(next\)/);
 });
 
 test("no secret values are committed (names only)", () => {

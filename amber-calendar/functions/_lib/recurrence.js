@@ -52,15 +52,26 @@ function offsetAt(ms, timeZone) {
   return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - Math.floor(ms / 1000) * 1000;
 }
 
-/** Instant for a wall-clock time in a zone (resolves DST gaps forward, overlaps to the first). */
+/**
+ * Instant for a wall-clock time in a zone. The rule is the documented one: a time inside a spring-forward gap resolves
+ * FORWARD (02:30 that does not exist becomes the instant that reads 03:30), and a time that happens twice (fall-back)
+ * resolves to the FIRST occurrence.
+ *
+ * It tries every UTC offset the zone uses within a day either side of the wall time, keeps the offsets under which the
+ * resulting instant reads back as exactly the requested wall time, and takes the earliest instant. With no such offset
+ * the time is in a gap and the pre-transition offset (the one in force a day earlier) is used.
+ */
 export function zonedToUtc({ y, mo, d, h, mi, s }, timeZone) {
   const guess = Date.UTC(y, mo - 1, d, h, mi, s);
-  const first = guess - offsetAt(guess, timeZone);
-  const second = guess - offsetAt(first, timeZone);
-  const back = zonedParts(second, timeZone);
-  // If the corrected instant does not read back as the requested wall time, that time falls in a spring-forward gap:
-  // use the pre-transition offset, which lands just after the gap (02:30 becomes 03:30).
-  return back.h === h && back.mi === mi && back.d === d ? second : first;
+  const before = offsetAt(guess - DAY_MS, timeZone);
+  const offsets = new Set([before, offsetAt(guess, timeZone), offsetAt(guess + DAY_MS, timeZone)]);
+  let best = null;
+  for (const offset of offsets) {
+    const candidate = guess - offset;
+    const back = zonedParts(candidate, timeZone);
+    if (back.y === y && back.mo === mo && back.d === d && back.h === h && back.mi === mi && back.s === s && (best === null || candidate < best)) best = candidate;
+  }
+  return best !== null ? best : guess - before;
 }
 
 function daysInMonth(y, mo) {

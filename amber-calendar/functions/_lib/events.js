@@ -10,7 +10,7 @@
 import { createNotification, nowIso, uid, writeAudit } from "./core.js";
 import { userIsTeamMember } from "./team-gate.js";
 import { RECURRENCE_KINDS, expandOccurrences, isValidTimeZone, nextOccurrence } from "./recurrence.js";
-import { canonicalInstant, normalizeUntil } from "./timestamps.js";
+import { normalizeLegacyTimestamp } from "./timestamps.js";
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -52,17 +52,48 @@ function normalizeTimezone(tz) {
 
 /**
  * Every timestamp is stored as a UTC ISO-8601 instant (`2027-03-01T18:00:00.000Z`) because the SQL compares them as
- * strings; a raw "…-08:00" or date-only value would sort wrongly. Throws 400 for something that is not a date-time.
+ * strings; a raw "…-08:00" or date-only value would sort wrongly. Uses the strict normaliser shared with the migration
+ * (timestamps.js), not Date.parse: impossible dates ("2027-02-30"), bare numbers ("1") and out-of-range years are 400s
+ * instead of being rolled over or guessed. A value with no offset is read in `timeZone` (the event's own timezone), or
+ * as UTC when there is none. Throws 400 for something that is not a date-time.
  */
-export function toIsoInstant(value, field = "timestamp") {
-  const iso = canonicalInstant(value);
+export function toIsoInstant(value, field = "timestamp", { timeZone = null } = {}) {
+  const { iso } = normalizeLegacyTimestamp(value, { timeZone });
   if (!iso) throw new HttpError(400, `${field} must be a valid date-time`);
   return iso;
 }
 
 /** Like toIsoInstant, but empty means "none" (null). */
-function optionalIsoInstant(value, field) {
-  return value === undefined || value === null || value === "" ? null : toIsoInstant(value, field);
+function optionalIsoInstant(value, field, opts) {
+  return value === undefined || value === null || value === "" ? null : toIsoInstant(value, field, opts);
+}
+
+/** A stored value, normalised if it is a readable date-time, otherwise kept as is: editing other fields must not fail on it. */
+function keepStored(value, timeZone) {
+  if (value === null || value === undefined || value === "") return null;
+  return normalizeLegacyTimestamp(value, { timeZone }).iso ?? value;
+}
+
+/** `recurrence_until` is a date or date-time; a bare date means the end of that day in the event's timezone. Empty is none; junk is a 400. */
+function strictUntil(value, timeZone) {
+  if (value === undefined || value === null || value === "") return null;
+  const { iso } = normalizeLegacyTimestamp(value, { timeZone, dateOnly: "end_of_day" });
+  if (!iso) throw new HttpError(400, "recurrence_until must be a valid date");
+  return iso;
+}
+
+export const MAX_REMIND_MINUTES = 40_320; // four weeks
+
+/**
+ * Lead time in minutes. `undefined` means "not supplied", null/"" mean "no reminder"; anything else must be an integer
+ * (a number or a digit string) from 0 to MAX_REMIND_MINUTES, otherwise 400. Validated BEFORE anything is inserted.
+ */
+export function parseRemindMinutes(raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d{1,6}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > MAX_REMIND_MINUTES) throw new HttpError(400, `remind_minutes must be a whole number from 0 to ${MAX_REMIND_MINUTES}`);
+  return n;
 }
 
 export async function loadEvent(db, id) {
@@ -178,23 +209,30 @@ export async function listEvents(db, user, { from, to, limit = 200, scope = null
   if (scope === "shared") events = events.filter((e) => e.visibility === "shared");
   else if (scope === "mine") events = events.filter((e) => e.user_id === user.id);
   events.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
-  return { events: events.slice(0, cap), range: { from: fromIso, to: toIso } };
+  // Migrated rows whose time could not be read have a NULL start and never match the window; list the customer's own so
+  // the UI can offer to give them a date.
+  const undated = await db
+    .prepare("SELECT id, title FROM calendar_events WHERE user_id = ? AND starts_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 50")
+    .bind(user.id)
+    .all();
+  return { events: events.slice(0, cap), range: { from: fromIso, to: toIso }, needs_date: undated.results || [] };
 }
 
 export async function createEvent(db, user, body) {
   const title = String(body.title || "").trim();
   const startsAt = body.starts_at || body.startsAt;
   if (!title || !startsAt) throw new HttpError(400, "title and starts_at are required");
-  const startIso = toIsoInstant(startsAt, "starts_at");
-  const endIso = optionalIsoInstant(body.ends_at || body.endsAt, "ends_at");
+  // Everything is validated before the first write: a rejected request must leave nothing behind.
   const timezone = normalizeTimezone(body.timezone);
+  const startIso = toIsoInstant(startsAt, "starts_at", { timeZone: timezone });
+  const endIso = optionalIsoInstant(body.ends_at || body.endsAt, "ends_at", { timeZone: timezone });
+  const remindMinutes = parseRemindMinutes("remind_minutes" in body ? body.remind_minutes : body.remindMinutes) ?? null;
+  const recurrence = normalizeRecurrence(body.recurrence);
+  const untilIso = strictUntil(body.recurrence_until ?? body.recurrenceUntil, timezone);
 
   const visibility = body.visibility === "shared" ? "shared" : "private";
   const teamId = visibility === "shared" ? await resolveShareTeam(db, user, body.team_id || body.teamId || null) : null;
-  const recurrence = normalizeRecurrence(body.recurrence);
   const attendees = parseAttendees(body.attendees || body.people);
-  const remind = "remind_minutes" in body ? body.remind_minutes : body.remindMinutes;
-  const remindMinutes = remind === undefined || remind === null || remind === "" || !Number.isFinite(Number(remind)) || Number(remind) < 0 ? null : Math.floor(Number(remind));
   const id = uid("evt");
   const ts = nowIso();
   await db
@@ -212,7 +250,7 @@ export async function createEvent(db, user, body) {
       endIso,
       body.all_day || body.allDay ? 1 : 0,
       recurrence,
-      recurrence ? normalizeUntil(body.recurrence_until || body.recurrenceUntil, timezone) : null,
+      recurrence ? untilIso : null,
       timezone,
       remindMinutes,
       attendees.length ? JSON.stringify(attendees) : null,
@@ -251,22 +289,26 @@ export async function updateEvent(db, user, body) {
   let teamId = null;
   if (visibility === "shared") teamId = await resolveShareTeam(db, user, body.team_id || body.teamId || existing.team_id || null);
 
-  const startsAt = toIsoInstant(body.starts_at || body.startsAt || existing.starts_at, "starts_at");
   const timezone = body.timezone !== undefined ? normalizeTimezone(body.timezone) : existing.timezone;
+  // A migrated row whose time could not be read has a NULL start. Editing anything else must still work (so the owner
+  // can rename it or clear its reminder); the start stays NULL until a real one is supplied.
+  const startsRaw = body.starts_at || body.startsAt;
+  const startsAt = startsRaw ? toIsoInstant(startsRaw, "starts_at", { timeZone: timezone }) : keepStored(existing.starts_at, null);
   const endsRaw = body.ends_at !== undefined ? body.ends_at : body.endsAt !== undefined ? body.endsAt : undefined;
   const recurrence = body.recurrence !== undefined ? normalizeRecurrence(body.recurrence) : existing.recurrence;
   const remindRaw = "remind_minutes" in body ? body.remind_minutes : "remindMinutes" in body ? body.remindMinutes : undefined;
-  const remindMinutes =
-    remindRaw === undefined ? existing.remind_minutes : remindRaw === null || remindRaw === "" || !Number.isFinite(Number(remindRaw)) || Number(remindRaw) < 0 ? null : Math.floor(Number(remindRaw));
+  const parsedRemind = parseRemindMinutes(remindRaw);
+  const remindMinutes = parsedRemind === undefined ? existing.remind_minutes : parsedRemind;
+  const untilIso = !recurrence ? null : body.recurrence_until !== undefined ? strictUntil(body.recurrence_until, timezone) : existing.recurrence_until;
   const next = {
     title: body.title !== undefined ? String(body.title).slice(0, 200) : existing.title,
     description: body.description !== undefined ? body.description : existing.description,
     location: body.location !== undefined ? body.location : existing.location,
     starts_at: startsAt,
-    ends_at: endsRaw !== undefined ? optionalIsoInstant(endsRaw, "ends_at") : existing.ends_at ? optionalIsoInstant(existing.ends_at, "ends_at") : null,
+    ends_at: endsRaw !== undefined ? optionalIsoInstant(endsRaw, "ends_at", { timeZone: timezone }) : keepStored(existing.ends_at, null),
     all_day: body.all_day !== undefined ? (body.all_day ? 1 : 0) : body.allDay !== undefined ? (body.allDay ? 1 : 0) : existing.all_day,
     recurrence,
-    recurrence_until: !recurrence ? null : body.recurrence_until !== undefined ? normalizeUntil(body.recurrence_until, timezone) : existing.recurrence_until,
+    recurrence_until: untilIso,
     timezone,
     remind_minutes: remindMinutes,
     attendees: body.attendees !== undefined || body.people !== undefined ? JSON.stringify(parseAttendees(body.attendees || body.people)) : existing.attendees,

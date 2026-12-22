@@ -4,6 +4,22 @@ import { HttpError, eventVisibleToUser, loadEvent, syncEventReminder, toIsoInsta
 /** A reminder whose delivery keeps failing is tried this many times in total, then stops. */
 export const MAX_DELIVERY_ATTEMPTS = 3;
 
+/**
+ * Reminder emails per customer per UTC day. Reminder email is addressed to the customer's own account address only (never
+ * to an address the request names), and this cap bounds what one account can send from the sender domain. The in-app
+ * notice is not capped. Per customer, so one account cannot use up another's allowance.
+ */
+export const EMAIL_DAILY_LIMIT = 20;
+
+/** Counts one email against the customer's daily cap; false when the cap is already used up. */
+async function takeEmailAllowance(db, userId, day) {
+  const res = await db
+    .prepare("INSERT INTO email_usage (user_id, day, sent) VALUES (?, ?, 1) ON CONFLICT(user_id, day) DO UPDATE SET sent = sent + 1 WHERE sent < ?")
+    .bind(userId, day, EMAIL_DAILY_LIMIT)
+    .run();
+  return res?.meta?.changes === 1;
+}
+
 async function sendResend({ apiKey, from, to, subject, html }) {
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -31,6 +47,13 @@ const escapeHtml = (v) =>
  * For a reminder tied to a repeating event it then schedules the next occurrence's reminder (AmberOne reminded once,
  * for the first occurrence only), but only from an event the reminder's own customer owns.
  * Returns null when another run had already claimed the reminder.
+ *
+ * DELIVERY GUARANTEE: at-most-once for a crash. The claim is committed BEFORE the notice and email go out, so a worker
+ * that dies between the claim and the delivery leaves the reminder 'sent' and it is never re-delivered. This is a
+ * deliberate choice: the alternative (claim after delivery, or a lease that expires) would duplicate customer-facing
+ * notices and emails whenever two runs overlap, which is the failure the claim exists to prevent, and the Cron Trigger
+ * runs every minute. Failures that are REPORTED (a provider error, a thrown exception) are retried, up to
+ * MAX_DELIVERY_ATTEMPTS; only a hard crash in that few-millisecond window loses one reminder. Behaviour documented, not changed.
  */
 async function dispatchOne(db, env, reminder, now) {
   const claim = await db
@@ -60,15 +83,25 @@ async function dispatchOne(db, env, reminder, now) {
         .run();
     }
     if (env.RESEND_API_KEY && env.EMAIL_FROM && reminder.notify_email) {
-      const result = await sendResend({
-        apiKey: env.RESEND_API_KEY,
-        from: env.EMAIL_FROM,
-        to: reminder.notify_email,
-        subject: `Reminder: ${reminder.title}`,
-        html: `<p>${escapeHtml(reminder.title)}</p>${reminder.body ? `<p>${escapeHtml(reminder.body)}</p>` : ""}<p>Due: ${escapeHtml(reminder.due_at)}</p>`,
-      });
-      emailed = result.ok;
-      if (!result.ok) failure = `email failed (${result.status || result.error || "no response"})`;
+      // The recipient is ALWAYS the reminder owner's own account address, whatever notify_email says (an older row or a
+      // direct write may name someone else): a reminder must never be a way to mail a third party from our sender domain.
+      const owner = await db.prepare("SELECT email FROM users WHERE id = ?").bind(reminder.user_id).first();
+      if (owner?.email) {
+        if (await takeEmailAllowance(db, reminder.user_id, now.slice(0, 10))) {
+          const result = await sendResend({
+            apiKey: env.RESEND_API_KEY,
+            from: env.EMAIL_FROM,
+            to: owner.email,
+            subject: `Reminder: ${reminder.title}`,
+            html: `<p>${escapeHtml(reminder.title)}</p>${reminder.body ? `<p>${escapeHtml(reminder.body)}</p>` : ""}<p>Due: ${escapeHtml(reminder.due_at)}</p>`,
+          });
+          emailed = result.ok;
+          if (!result.ok) failure = `email failed (${result.status || result.error || "no response"})`;
+        } else {
+          // Over the daily cap: the in-app notice already went out; the email is skipped, not retried.
+          await writeAudit(db, { userId: reminder.user_id, action: "reminder.email_capped", resourceType: "reminder", resourceId: reminder.id, meta: { limit: EMAIL_DAILY_LIMIT } });
+        }
+      }
     }
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
@@ -175,6 +208,12 @@ export async function onRequestPost(context) {
   const dueAt = body.due_at || body.dueAt;
   if (!title || !dueAt) return json({ error: "title and due_at are required" }, 400);
   const channel = body.channel === "email" ? "email" : "app";
+  // Email goes to the signed-in customer's own address only. A different address is refused outright rather than
+  // silently replaced, so a client that thinks it is mailing someone else finds out.
+  const requestedEmail = body.notify_email === undefined || body.notify_email === null || body.notify_email === "" ? null : String(body.notify_email).trim().toLowerCase();
+  if (requestedEmail !== null && requestedEmail !== String(user.email || "").trim().toLowerCase()) {
+    return json({ error: "Reminder emails can only be sent to your own account address" }, 400);
+  }
   let dueIso;
   try {
     dueIso = toIsoInstant(dueAt, "due_at");
@@ -203,7 +242,7 @@ export async function onRequestPost(context) {
       body.body || null,
       dueIso,
       channel,
-      channel === "email" ? body.notify_email || user.email : null,
+      channel === "email" ? user.email : null,
       calendarEventId ? String(calendarEventId) : null,
       ts,
       ts,
@@ -243,13 +282,17 @@ export async function onRequestPatch(context) {
   const ts = nowIso();
   const title = body.title !== undefined ? String(body.title).slice(0, 200) : existing.title;
   const reminderBody = body.body !== undefined ? body.body : existing.body;
+  // A migrated reminder whose time could not be read has a NULL due_at. It can still be completed, renamed or deleted
+  // without inventing a time; it only needs a real one to be put back to pending.
   let dueAt;
   try {
-    dueAt = toIsoInstant(body.due_at || body.dueAt || existing.due_at, "due_at");
+    const dueRaw = body.due_at || body.dueAt;
+    dueAt = dueRaw ? toIsoInstant(dueRaw, "due_at") : existing.due_at || null;
   } catch (err) {
     if (err instanceof HttpError) return json({ error: err.message }, err.status);
     throw err;
   }
+  if (status === "pending" && existing.status !== "pending" && !dueAt) return json({ error: "due_at is required to reopen a reminder that has no date" }, 400);
   const sentAt = status === "pending" ? null : existing.sent_at;
 
   await db

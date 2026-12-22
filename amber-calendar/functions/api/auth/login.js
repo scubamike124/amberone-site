@@ -25,6 +25,7 @@ import {
   nowIso,
 
 } from "../../_lib/core.js";
+import { RATE_LIMITED_MESSAGE, allowAuthAttempt, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 
 
@@ -56,6 +57,11 @@ export async function onRequestPost(context) {
     const password = String(body.password || "");
 
     if (!email || !password) return json({ error: "Email and password required" }, 400);
+
+    // Per-IP and per-email limit, charged before any password work so a flood cannot burn PBKDF2 time.
+    if (!(await allowAuthAttempt(db, context.request, "login", email))) {
+      return json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": retryAfterSeconds() });
+    }
 
 
 

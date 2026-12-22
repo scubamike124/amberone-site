@@ -95,6 +95,12 @@ function countIssues(t) {
   return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.length]));
 }
 
+/** A column that could carry a credential. The plan must never copy one for users or connected accounts. */
+const CREDENTIAL_COLUMN = /password|passwd|token|secret|credential|api_?key/i;
+/** Token-bearing keys inside a connection's metadata_json. */
+const CREDENTIAL_KEY_IN_JSON = /"(?:access_token|refresh_token|id_token|client_secret|token|secret|api_?key|password)"/i;
+const plannedColumns = (rows) => [...new Set(rows.flatMap((r) => Object.keys(r)))].sort();
+
 const pick = (row, cols) => Object.fromEntries(cols.map((c) => [c, row[c] ?? null]));
 const sha = (v) => createHash("sha256").update(v).digest("hex");
 
@@ -213,6 +219,8 @@ export function buildMigration(src, userIds, { now = new Date().toISOString(), s
     generated_at: now,
     selected_users: userIds.length,
     missing_users: missing,
+    // Columns the plan actually copies from AmberOne rows, per table. `verify` asserts none of them is a credential column.
+    planned_columns: Object.fromEntries(Object.entries(tables).map(([name, rows]) => [name, plannedColumns(rows)])),
     tables: Object.fromEntries(Object.entries(tables).map(([name, rows]) => [name, { rows: rows.length, checksum: checksumRows(rows.map(canonicalForVerify(name))) }])),
     // Every time value that was not simply an instant with an offset. `unparseable` rows are KEPT (canonical column NULL,
     // original in legacy_values_json); `naive_assumed_utc` had no offset and no timezone, so UTC was assumed: review them.
@@ -260,6 +268,21 @@ function reconstructSource(table, row) {
  */
 export function verifyAgainstTarget(report, targetTables) {
   const problems = [];
+
+  // Read-only credential check. The plan may carry no password_hash / token column for users or connected accounts (the
+  // new database generates its own unusable password material), and the copied connections must hold no token or Composio link.
+  if (!report.planned_columns) problems.push("report has no planned_columns: re-run plan so the credential check can be made");
+  else {
+    for (const table of ["users", "connected_accounts"]) {
+      const bad = (report.planned_columns[table] || []).filter((c) => CREDENTIAL_COLUMN.test(c));
+      if (bad.length) problems.push(`${table}: the plan copied credential column(s) ${bad.join(", ")}`);
+    }
+  }
+  for (const row of targetTables.connected_accounts || []) {
+    if (row.composio_connected_account_id) problems.push(`connected_accounts ${row.id}: a Composio link was copied (composio_connected_account_id is set)`);
+    if (row.auth_config_id) problems.push(`connected_accounts ${row.id}: an auth config id was copied`);
+    if (typeof row.metadata_json === "string" && CREDENTIAL_KEY_IN_JSON.test(row.metadata_json)) problems.push(`connected_accounts ${row.id}: metadata_json holds a token or secret`);
+  }
   for (const [name, expected] of Object.entries(report.tables)) {
     const rows = (targetTables[name] || []).map(canonicalForVerify(name));
     const got = checksumRows(rows);

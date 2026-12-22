@@ -12,9 +12,17 @@ import {
 
   uid,
 
+  ensureSchema,
+
 } from "../../_lib/core.js";
+import { allowAuthAttempt } from "../../_lib/rate-limit.js";
 
 
+
+const escapeHtml = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const GENERIC_REPLY = { ok: true, message: "If that email exists, a reset link was sent." };
 
 async function sendResend({ apiKey, from, to, subject, html }) {
 
@@ -50,6 +58,8 @@ export async function onRequestPost(context) {
 
     if (!db) return json({ error: "Database not configured" }, 503);
 
+    await ensureSchema(db);
+
 
 
     const body = await readJson(context.request);
@@ -61,6 +71,10 @@ export async function onRequestPost(context) {
       .toLowerCase();
 
     if (!email) return json({ error: "Email required" }, 400);
+
+    // Per-IP and per-email limit. Over the limit the reply is the same generic one a normal request gets (nothing is sent
+    // or stored), so the limiter cannot be used to tell which addresses have accounts, and cannot be used to spam one.
+    if (!(await allowAuthAttempt(db, context.request, "forgot", email))) return json(GENERIC_REPLY);
 
 
 
@@ -111,7 +125,7 @@ export async function onRequestPost(context) {
 
     const resetUrl = `${origin.protocol}//${origin.host}/reset-password?token=${encodeURIComponent(token)}`;
 
-    const html = `<p>Hi${user.name ? ` ${user.name}` : ""},</p><p>Reset your Amber Calendar password:</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>This link expires in 1 hour.</p>`;
+    const html = `<p>Hi${user.name ? ` ${escapeHtml(user.name)}` : ""},</p><p>Reset your Amber Calendar password:</p><p><a href="${escapeHtml(resetUrl)}">${escapeHtml(resetUrl)}</a></p><p>This link expires in 1 hour.</p>`;
 
 
 

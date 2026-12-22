@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { buildMigration, verifyAgainstTarget } from "../scripts/lib/migrate.mjs";
 import { canonicalInstant, normalizeLegacyTimestamp, normalizeUntil } from "../functions/_lib/timestamps.js";
 import { toIsoInstant } from "../functions/_lib/events.js";
 import { sha256Hex } from "../functions/_lib/core.js";
 import * as cron from "../functions/api/cron/reminders.js";
-import { call, newDb, req, TestD1 } from "./helpers.mjs";
+import { call, newDb, req } from "./helpers.mjs";
+import { amberOneSchemaDb } from "./fixtures/amberone-db.mjs";
 
-const HAVE_AMBERONE = existsSync(new URL("../../functions/_lib/core.js", import.meta.url));
 const TABLES = ["users", "calendar_events", "reminders", "teams", "team_members", "connected_accounts"];
 const exportAll = (db) => Object.fromEntries(TABLES.map((t) => [t, db.rows(`SELECT * FROM ${t}`)]));
 const LA = "America/Los_Angeles";
@@ -18,10 +18,7 @@ const LA = "America/Los_Angeles";
  * so the fixture adds them the way a later export would carry them, to cover "naive time in the event's own timezone".
  */
 async function amberOneDb() {
-  const core = await import("../../functions/_lib/core.js");
-  const db = new TestD1();
-  core.ensureSchema._done = false;
-  await core.ensureSchema(db);
+  const db = amberOneSchemaDb();
   db.exec("ALTER TABLE calendar_events ADD COLUMN timezone TEXT");
   db.exec("ALTER TABLE calendar_events ADD COLUMN recurrence_until TEXT");
   const ts = "2026-11-01T00:00:00.000Z";
@@ -109,7 +106,7 @@ test("helper: it is the product's own write rule, not a copy of it", () => {
 // migration of AmberOne's real schema
 // ---------------------------------------------------------------------------------------------------------------------
 
-test("migrated events: offset, Z, naive with timezone, naive without, date-only, DST edges, invalid", { skip: !HAVE_AMBERONE }, async () => {
+test("migrated events: offset, Z, naive with timezone, naive without, date-only, DST edges, invalid", async () => {
   const { t } = await plan();
   const e = byId(t.calendar_events);
   const row = (id) => [e[id].starts_at, e[id].ends_at, e[id].all_day];
@@ -127,7 +124,7 @@ test("migrated events: offset, Z, naive with timezone, naive without, date-only,
   }
 });
 
-test("unparseable values never drop the row: canonical column is NULL, the original is kept, and the plan lists it", { skip: !HAVE_AMBERONE }, async () => {
+test("unparseable values never drop the row: canonical column is NULL, the original is kept, and the plan lists it", async () => {
   const { t, report, sql } = await plan();
   const e = byId(t.calendar_events);
   assert.equal(t.calendar_events.length, 11, "every AmberOne event is still there");
@@ -146,7 +143,7 @@ test("unparseable values never drop the row: canonical column is NULL, the origi
   assert.ok(sql.includes("INSERT INTO calendar_events") && sql.includes("next tuesday-ish"), "the original text travels in legacy_values_json");
 });
 
-test("every original value is preserved in legacy_values_json", { skip: !HAVE_AMBERONE }, async () => {
+test("every original value is preserved in legacy_values_json", async () => {
   const { t } = await plan();
   const legacy = (id) => JSON.parse(byId(t.calendar_events)[id].legacy_values_json);
   assert.equal(legacy("ev_offset").raw.starts_at, "2027-01-10T23:30:00-08:00");
@@ -165,7 +162,7 @@ test("every original value is preserved in legacy_values_json", { skip: !HAVE_AM
   assert.equal(rem.r_date.due_at, "2027-02-01T00:00:00.000Z");
 });
 
-test("the string-compared window and reminder queries now find migrated rows (they missed them before)", { skip: !HAVE_AMBERONE }, async () => {
+test("the string-compared window and reminder queries now find migrated rows (they missed them before)", async () => {
   const { target } = await plan();
   const u1 = { id: "u1" };
   const win = await (await import("../functions/_lib/events.js")).listEvents(target, u1, { from: "2027-01-11T00:00:00Z", to: "2027-01-11T12:00:00Z" });
@@ -182,7 +179,7 @@ test("the string-compared window and reminder queries now find migrated rows (th
   assert.equal(status.r_bad, "pending");
 });
 
-test("a NULL start/due never reaches the API's window or the cron, and the owner can repair the row", { skip: !HAVE_AMBERONE }, async () => {
+test("a NULL start/due never reaches the API's window or the cron, and the owner can repair the row", async () => {
   const { target } = await plan();
   const listed = await (await import("../functions/_lib/events.js")).listEvents(target, { id: "u1" }, { from: "2020-01-01T00:00:00Z", to: "2030-01-01T00:00:00Z", limit: 500 });
   assert.ok(!listed.events.some((x) => x.id === "ev_bad" || x.id === "ev_impossible"));
@@ -193,7 +190,7 @@ test("a NULL start/due never reaches the API's window or the cron, and the owner
 // verify
 // ---------------------------------------------------------------------------------------------------------------------
 
-test("verify compares normalised instants, reports unparseable and naive-assumed counts, and passes on a faithful copy", { skip: !HAVE_AMBERONE }, async () => {
+test("verify compares normalised instants, reports unparseable and naive-assumed counts, and passes on a faithful copy", async () => {
   const { report, t } = await plan();
   const v = verifyAgainstTarget(report, t);
   assert.deepEqual(v.problems, []);
@@ -204,7 +201,7 @@ test("verify compares normalised instants, reports unparseable and naive-assumed
   assert.deepEqual(v.time.naive_assumed_utc.map((i) => i.id).sort(), ["ev_naive_utc", "r_naive_utc"]);
 });
 
-test("verify catches a copy that kept a raw offset string, a shifted instant, or lost its originals", { skip: !HAVE_AMBERONE }, async () => {
+test("verify catches a copy that kept a raw offset string, a shifted instant, or lost its originals", async () => {
   const { report, target } = await plan();
   const check = () => verifyAgainstTarget(report, exportAll(target));
 
@@ -226,7 +223,7 @@ test("verify catches a copy that kept a raw offset string, a shifted instant, or
   assert.ok(check().problems.some((p) => /r_offset: legacy_values_json missing/.test(p)));
 });
 
-test("verify notices an unparseable value that was silently repaired or a naive value that lost its flag", { skip: !HAVE_AMBERONE }, async () => {
+test("verify notices an unparseable value that was silently repaired or a naive value that lost its flag", async () => {
   const { report, target } = await plan();
   // someone "fixes" the NULL by hand: stored value no longer equals what the original parses to
   target.exec("UPDATE reminders SET due_at = '2027-01-01T00:00:00.000Z' WHERE id = 'r_bad'");
@@ -240,7 +237,7 @@ test("verify notices an unparseable value that was silently repaired or a naive 
   assert.ok(v2.problems.some((p) => /plan reported 4 unparseable value\(s\).*verify recomputed 5/.test(p)), v2.problems.join("\n"));
 });
 
-test("verify and plan are read-only against AmberOne", { skip: !HAVE_AMBERONE }, async () => {
+test("verify and plan are read-only against AmberOne", async () => {
   const { src, before, report, t } = await plan();
   verifyAgainstTarget(report, t);
   assert.equal(JSON.stringify(exportAll(src)), before);
@@ -248,7 +245,7 @@ test("verify and plan are read-only against AmberOne", { skip: !HAVE_AMBERONE },
   assert.ok(!/\b(DELETE FROM|UPDATE \w+ SET|DROP TABLE|fetch\(|wrangler|execSync|spawn)/.test(script.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")), "no code path that could write to or delete from AmberOne");
 });
 
-test("migration is deterministic: the machine's time zone changes nothing", { skip: !HAVE_AMBERONE }, async () => {
+test("migration is deterministic: the machine's time zone changes nothing", async () => {
   const a = await plan();
   const prev = process.env.TZ;
   try {

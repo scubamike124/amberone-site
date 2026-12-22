@@ -2,6 +2,7 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { addUser, call, makeTeam, newDb, req } from "./helpers.mjs";
 import * as talk from "../functions/api/talk.js";
+import { createEvent } from "../functions/_lib/events.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -77,9 +78,13 @@ test("conversational reschedule and delete go through the same ownership rules a
   const upd = await talk.runTool("update_calendar_event", { id, starts_at: moved }, { db, user: { id: a.id } });
   assert.equal(upd.data.starts_at, moved);
   await assert.rejects(() => talk.runTool("update_calendar_event", { id, title: "stolen" }, { db, user: { id: b.id } }), /Event not found/);
-  await assert.rejects(() => talk.runTool("delete_calendar_event", { id, confirm: true }, { db, user: { id: b.id } }), /Event not found/);
-  const del = await talk.runTool("delete_calendar_event", { id, confirm: true }, { db, user: { id: a.id } });
-  assert.equal(del.data.deleted, true);
+  await assert.rejects(() => talk.runTool("delete_calendar_event", { id }, { db, user: { id: b.id } }), /Event not found/);
+  // the tool only asks; the owner's own confirm_delete_id request deletes (see review-fixes-2.test.mjs, defect 1)
+  const ask = await talk.runTool("delete_calendar_event", { id, confirm: true }, { db, user: { id: a.id } });
+  assert.equal(ask.data.confirmation_needed, true);
+  assert.equal(db.rows("SELECT * FROM calendar_events").length, 1);
+  const del = await call(talk.onRequestPost, db, req("/api/talk", { method: "POST", cookie: a.cookie, body: { confirm_delete_id: ask.confirmation.confirm_delete_id } }), {});
+  assert.equal(del.body.deleted, true);
   assert.equal(db.rows("SELECT * FROM calendar_events").length, 0);
 });
 
@@ -97,7 +102,8 @@ test("list tool includes family-shared events and expands repeats", async () => 
   const owner = await addUser(db);
   const member = await addUser(db);
   makeTeam(db, owner.id, [member.id]);
-  await talk.runTool("create_calendar_event", { title: "Movie night", starts_at: future(1), recurrence: "weekly", shared_with_family: true }, { db, user: { id: owner.id } });
+  // sharing is the form/API's job; the model's create tool always makes private events
+  await createEvent(db, { id: owner.id }, { title: "Movie night", starts_at: future(1), recurrence: "weekly", visibility: "shared" });
   const out = await talk.runTool("list_calendar_events", { from: future(0), to: future(20) }, { db, user: { id: member.id } });
   assert.equal(out.data.length, 3);
   assert.ok(out.data.every((e) => e.shared && e.title === "Movie night"));

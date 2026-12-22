@@ -1,23 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createSession, sessionCookie } from "../functions/_lib/core.js";
 import { buildMigration, checksumRows, rowsFromExport, sqlLiteral, verifyAgainstTarget } from "../scripts/lib/migrate.mjs";
 import * as calendar from "../functions/api/calendar.js";
 import * as forgot from "../functions/api/auth/forgot-password.js";
 import { call, newDb, req, TestD1 } from "./helpers.mjs";
+import { amberOneSchemaDb } from "./fixtures/amberone-db.mjs";
 
-const HAVE_AMBERONE = existsSync(new URL("../../functions/_lib/core.js", import.meta.url));
 const TABLES = ["users", "calendar_events", "reminders", "teams", "team_members", "connected_accounts"];
 const dump = (db, t) => db.rows(`SELECT * FROM ${t}`);
 const exportAll = (db) => Object.fromEntries(TABLES.map((t) => [t, dump(db, t)]));
 
-/** A source DB with AmberOne's real schema (its own ensureSchema, from the repo this product was extracted from). */
+/** A source DB with AmberOne's real schema (vendored fixture generated from its own ensureSchema). */
 async function amberOneDb() {
-  const core = await import("../../functions/_lib/core.js");
-  const db = new TestD1();
-  core.ensureSchema._done = false;
-  await core.ensureSchema(db);
+  const db = amberOneSchemaDb();
   const ts = "2026-11-01T00:00:00.000Z";
   const user = (id, email, name) => db.exec(`INSERT INTO users (id,email,name,password_hash,password_salt,plan_slug,subscription_status,created_at,updated_at) VALUES ('${id}','${email}','${name.replace(/'/g, "''")}','HASH-${id}','SALT','family_5','active','${ts}','${ts}')`);
   user("u_ann", "ann@example.test", "Ann O'Neil");
@@ -68,7 +64,7 @@ test("checksum is order-independent and detects any change", () => {
   assert.deepEqual(rowsFromExport([{ results: [{ id: 1 }] }, { results: [{ id: 2 }] }]), [{ id: 1 }, { id: 2 }]);
 });
 
-test("end to end: AmberOne data for opted-in customers is moved intact and verified; nothing else is", { skip: !HAVE_AMBERONE }, async () => {
+test("end to end: AmberOne data for opted-in customers is moved intact and verified; nothing else is", async () => {
   const src = await amberOneDb();
   const before = JSON.stringify(exportAll(src));
   const { sql, report } = buildMigration(exportAll(src), ["u_ann", "u_bob"], { now: "2026-12-22T00:00:00.000Z" });
@@ -116,7 +112,7 @@ test("end to end: AmberOne data for opted-in customers is moved intact and verif
   assert.equal(target.rows("SELECT table_name FROM migration_log").length, 6);
 });
 
-test("no credential or consent is transferred: unusable passwords, Google tokens and Composio links stripped", { skip: !HAVE_AMBERONE }, async () => {
+test("no credential or consent is transferred: unusable passwords, Google tokens and Composio links stripped", async () => {
   const src = await amberOneDb();
   const { sql } = buildMigration(exportAll(src), ["u_ann"]);
   assert.ok(!sql.includes("HASH-u_ann"), "AmberOne password hash is not copied");
@@ -134,7 +130,7 @@ test("no credential or consent is transferred: unusable passwords, Google tokens
   assert.notEqual(u.password_hash, "HASH-u_ann");
 });
 
-test("a migrated customer can see their events and shared family events, and cannot sign in with any old password", { skip: !HAVE_AMBERONE }, async () => {
+test("a migrated customer can see their events and shared family events, and cannot sign in with any old password", async () => {
   const src = await amberOneDb();
   const { sql } = buildMigration(exportAll(src), ["u_ann", "u_bob"]);
   const target = await newDb();
@@ -158,7 +154,7 @@ test("a migrated customer can see their events and shared family events, and can
   assert.equal(target.rows("SELECT * FROM password_resets WHERE user_id = 'u_ann'").length, 1);
 });
 
-test("unknown user ids are reported, not silently skipped", { skip: !HAVE_AMBERONE }, async () => {
+test("unknown user ids are reported, not silently skipped", async () => {
   const src = await amberOneDb();
   const { report } = buildMigration(exportAll(src), ["u_ann", "u_ghost"]);
   assert.deepEqual(report.missing_users, ["u_ghost"]);

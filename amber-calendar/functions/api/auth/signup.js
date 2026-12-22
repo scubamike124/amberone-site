@@ -23,6 +23,7 @@ import {
   targetIterations,
 
 } from "../../_lib/core.js";
+import { RATE_LIMITED_MESSAGE, allowAuthAttempt, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 
 
@@ -51,6 +52,11 @@ export async function onRequestPost(context) {
     const password = String(body.password || "");
 
     const name = String(body.name || "").trim();
+
+    // Per-IP and per-email limit on every attempt (valid or not), so signup cannot be used to flood accounts or probe emails.
+    if (!(await allowAuthAttempt(db, context.request, "signup", email))) {
+      return json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": retryAfterSeconds() });
+    }
 
 
 

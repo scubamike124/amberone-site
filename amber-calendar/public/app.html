@@ -43,6 +43,11 @@
             <h2 id="day-title">Day</h2>
             <div id="day-list"></div>
           </div>
+          <div class="panel" id="needs-date" style="margin-bottom:1rem" hidden>
+            <h2>Needs a date</h2>
+            <p class="lede" style="font-size:0.85rem">These events came across without a readable date. Give each one a date to see it on the calendar.</p>
+            <div id="needs-date-list"></div>
+          </div>
           <div class="panel">
             <h2 id="form-heading">New event</h2>
             <form id="event-form">
@@ -153,7 +158,9 @@
       let cursor = new Date(); cursor.setDate(1);
       let selected = dayKey(new Date());
       let byDay = new Map();
+      let editZone = null; // an edit keeps the event's own timezone, so its repeat-until date means the same day it displayed
       const resetForm = () => {
+        editZone = null;
         $("event-form").reset(); $("event_id").value = ""; $("remind_minutes").value = "30";
         $("form-heading").textContent = "New event"; $("save-btn").textContent = "Add event"; $("cancel-edit").hidden = true;
       };
@@ -176,18 +183,30 @@
         });
         $("day-list").querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
           const e = list.find((x) => (x.series_id || x.id) === b.dataset.edit);
-          $("event_id").value = e.series_id || e.id; $("title").value = e.title || "";
+          $("event_id").value = e.series_id || e.id; $("title").value = e.title || ""; editZone = e.timezone || null;
           // an occurrence is shown at its own date; editing moves the whole series, so start from the series' first start
           const first = allEvents.find((x) => x.id === (e.series_id || e.id));
           $("starts_at").value = toLocalInput((first || e).starts_at); $("ends_at").value = toLocalInput((first || e).ends_at);
           $("location").value = e.location || ""; $("description").value = e.description || ""; $("people").value = peopleText(e.attendees);
-          $("recurrence").value = e.recurrence || "none"; $("recurrence_until").value = e.recurrence_until ? e.recurrence_until.slice(0, 10) : "";
+          $("recurrence").value = e.recurrence || "none"; $("recurrence_until").value = A.dateInZone(e.recurrence_until, e.timezone);
           $("visibility").value = e.visibility || "private"; $("all_day").checked = Boolean(e.all_day);
           $("remind_minutes").value = e.remind_minutes === null || e.remind_minutes === undefined ? "" : String(e.remind_minutes);
           $("form-heading").textContent = "Edit event"; $("save-btn").textContent = "Save changes"; $("cancel-edit").hidden = false; $("title").focus();
         });
       }
       let allEvents = [];
+      function renderNeedsDate(rows) {
+        $("needs-date").hidden = !rows.length;
+        $("needs-date-list").innerHTML = rows.length ? `<ul class="list">${rows.map((r) => `<li class="list-item"><div class="meta-col"><strong>${esc(r.title)}</strong><span class="sub">Needs a date</span></div><div class="row-actions"><input class="field" type="datetime-local" data-when="${esc(r.id)}" aria-label="Date for ${esc(r.title)}" style="max-width:13rem" /><button class="btn btn-ghost btn-sm" data-setdate="${esc(r.id)}">Save date</button></div></li>`).join("")}</ul>` : "";
+        // only the date is sent, so the event's notes, place and people are left exactly as they are
+        $("needs-date-list").querySelectorAll("[data-setdate]").forEach((b) => b.onclick = async () => {
+          const input = $("needs-date-list").querySelector(`[data-when="${CSS.escape(b.dataset.setdate)}"]`);
+          if (!input.value) return A.showBanner(banner, "Pick a date and time first.", "err");
+          const { res, data } = await A.api("/api/calendar", { method: "PATCH", body: JSON.stringify({ id: b.dataset.setdate, starts_at: new Date(input.value).toISOString(), timezone: tz }) });
+          if (!res.ok) return A.showBanner(banner, data.error || "Could not save the date", "err");
+          A.showBanner(banner, "Date saved.", "ok"); load();
+        });
+      }
       function renderGrid() {
         $("month-title").textContent = cursor.toLocaleDateString([], { month: "long", year: "numeric" });
         const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
@@ -208,6 +227,7 @@
         const { res, data } = await A.api(`/api/calendar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&limit=500`);
         if (!res.ok) return A.showBanner(banner, data.error || "Could not load events", "err");
         allEvents = data.events || [];
+        renderNeedsDate(data.needs_date || []);
         byDay = new Map();
         for (const e of allEvents) { const k = dayKey(new Date(e.starts_at)); (byDay.get(k) || byDay.set(k, []).get(k)).push(e); }
         renderGrid(); renderDay();
@@ -223,8 +243,8 @@
           title: $("title").value.trim(), starts_at: new Date($("starts_at").value).toISOString(),
           ends_at: $("ends_at").value ? new Date($("ends_at").value).toISOString() : null,
           location: $("location").value.trim() || null, description: $("description").value.trim() || null, people: $("people").value.trim(),
-          recurrence: rec, recurrence_until: rec !== "none" && $("recurrence_until").value ? new Date($("recurrence_until").value + "T23:59:59").toISOString() : null,
-          visibility: $("visibility").value, all_day: $("all_day").checked, timezone: tz,
+          recurrence: rec, recurrence_until: rec !== "none" && $("recurrence_until").value ? $("recurrence_until").value : null, // a plain date: the server ends it at the end of that day in the event's own timezone
+          visibility: $("visibility").value, all_day: $("all_day").checked, timezone: editZone || tz,
           remind_minutes: $("remind_minutes").value === "" ? null : Number($("remind_minutes").value),
         };
         if (id) payload.id = id;
@@ -243,7 +263,7 @@
         const { res, data } = await A.api("/api/reminders");
         if (!res.ok) return A.showBanner(banner, data.error || "Could not load reminders", "err");
         const rows = data.reminders || [];
-        $("reminder-list").innerHTML = rows.length ? `<ul class="list">${rows.map((r) => `<li class="list-item"><div class="meta-col"><strong>${esc(r.title)}</strong><span class="sub">${esc(new Date(r.due_at).toLocaleString())} · ${esc(r.status)}</span></div>
+        $("reminder-list").innerHTML = rows.length ? `<ul class="list">${rows.map((r) => `<li class="list-item"><div class="meta-col"><strong>${esc(r.title)}</strong><span class="sub">${r.due_at ? esc(new Date(r.due_at).toLocaleString()) : "Needs a date"} · ${esc(r.status)}</span></div>
           <div class="row-actions">${r.status === "pending" || r.status === "sent" ? `<button class="btn btn-ghost btn-sm" data-done="${esc(r.id)}">Done</button>` : ""}<button class="btn btn-ghost btn-sm" data-rdel="${esc(r.id)}">Delete</button></div></li>`).join("")}</ul>` : `<p class="empty-state">No reminders.</p>`;
         $("reminder-list").querySelectorAll("[data-done]").forEach((b) => b.onclick = async () => { await A.api("/api/reminders", { method: "PATCH", body: JSON.stringify({ id: b.dataset.done, complete: true }) }); loadReminders(); });
         $("reminder-list").querySelectorAll("[data-rdel]").forEach((b) => b.onclick = async () => { await A.api(`/api/reminders?id=${encodeURIComponent(b.dataset.rdel)}`, { method: "DELETE" }); loadReminders(); });
@@ -325,6 +345,20 @@
     /* ---------- Talk to Amber ---------- */
     const history = [];
     const add = (text, me) => { const d = document.createElement("div"); d.className = "talk-bubble" + (me ? " me" : ""); d.textContent = text; $("talk-log").appendChild(d); $("talk-log").scrollTop = $("talk-log").scrollHeight; };
+    const addConfirm = (c) => {
+      const box = document.createElement("div"); box.className = "talk-bubble";
+      const label = document.createElement("div"); label.textContent = `Delete "${c.title || "this event"}"? This cannot be undone.`;
+      const yes = document.createElement("button"); yes.type = "button"; yes.className = "btn btn-primary btn-sm"; yes.textContent = "Delete";
+      const no = document.createElement("button"); no.type = "button"; no.className = "btn btn-ghost btn-sm"; no.textContent = "Keep it";
+      no.onclick = () => box.remove();
+      yes.onclick = async () => {
+        yes.disabled = no.disabled = true;
+        const { res, data } = await A.api("/api/talk", { method: "POST", body: JSON.stringify({ confirm_delete_id: c.confirm_delete_id }) });
+        box.remove(); add(res.ok ? data.reply || "Deleted." : data.error || "Could not delete that event.");
+        if (res.ok && window.__reloadCalendar) window.__reloadCalendar();
+      };
+      box.append(label, yes, " ", no); $("talk-log").appendChild(box); $("talk-log").scrollTop = $("talk-log").scrollHeight;
+    };
     add("Hi, I'm Amber. Tell me what to put on your calendar.");
     $("talk-open").onclick = () => $("talk-panel").classList.add("is-open");
     $("talk-close").onclick = () => $("talk-panel").classList.remove("is-open");
@@ -336,6 +370,8 @@
       const reply = data.reply || data.error || "I couldn't answer that just now.";
       history.push({ role: "user", content: message }, { role: "assistant", content: reply });
       add(reply);
+      // The assistant can only ASK to delete; the customer's own click here is what carries it out.
+      for (const c of data.confirmations || []) addConfirm(c);
       if ((data.toolsUsed || []).length && window.__reloadCalendar) window.__reloadCalendar();
     };
   })();

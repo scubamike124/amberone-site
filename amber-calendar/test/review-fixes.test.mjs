@@ -172,20 +172,17 @@ test("defect 4: /api/talk has a per-customer daily request cap", async () => {
   assert.equal((await ask(b)).status, 200, "another customer is unaffected");
 });
 
-test("defect 4: delete_calendar_event needs an explicit confirm: true", async () => {
+test("defect 4: delete_calendar_event never deletes inside the model loop, whatever confirm says (superseded by review 2: the customer's own click deletes)", async () => {
   const db = await newDb();
   const u = await addUser(db);
   const { event } = await createEvent(db, { id: u.id }, { title: "Lunch", starts_at: "2027-03-01T10:00:00Z" });
-  const first = await talk.runTool("delete_calendar_event", { id: event.id }, { db, user: { id: u.id } });
-  assert.equal(first.data.confirmation_needed, true);
-  assert.equal(db.rows("SELECT * FROM calendar_events").length, 1);
-  assert.equal((await talk.runTool("delete_calendar_event", { id: event.id, confirm: "yes" }, { db, user: { id: u.id } })).data.confirmation_needed, true, "only boolean true confirms");
-  assert.equal(db.rows("SELECT * FROM calendar_events").length, 1);
-  const done = await talk.runTool("delete_calendar_event", { id: event.id, confirm: true }, { db, user: { id: u.id } });
-  assert.equal(done.data.deleted, true);
-  assert.equal(db.rows("SELECT * FROM calendar_events").length, 0);
+  for (const args of [{ id: event.id }, { id: event.id, confirm: "yes" }, { id: event.id, confirm: true }]) {
+    const out = await talk.runTool("delete_calendar_event", args, { db, user: { id: u.id } });
+    assert.equal(out.data.confirmation_needed, true);
+    assert.equal(db.rows("SELECT * FROM calendar_events").length, 1);
+  }
   const schema = talk.TOOLS.find((t) => t.function.name === "delete_calendar_event").function.parameters;
-  assert.ok(schema.properties.confirm, "the tool schema advertises confirm");
+  assert.ok(!schema.properties.confirm, "the tool schema no longer offers the model a confirm switch");
 });
 
 // 5 ---------------------------------------------------------------------------------------------------------------

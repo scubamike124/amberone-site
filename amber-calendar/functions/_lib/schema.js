@@ -154,6 +154,31 @@ export const SCHEMA_STATEMENTS = [
   requests INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, day)
 )`,
+  // Second review: single-use, per-customer delete confirmations (created by the model's delete tool, redeemed only by the
+  // customer's own request); a per-customer daily reminder-email counter; fixed-window auth attempt counters.
+  `CREATE TABLE IF NOT EXISTS talk_delete_confirmations (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  title TEXT,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+)`,
+  `CREATE TABLE IF NOT EXISTS email_usage (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+)`,
+  `CREATE TABLE IF NOT EXISTS auth_attempts (
+  bucket TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (bucket, window_start)
+)`,
+  "CREATE INDEX IF NOT EXISTS idx_auth_attempts_window ON auth_attempts(window_start)",
+  "CREATE INDEX IF NOT EXISTS idx_talk_delete_confirmations_user ON talk_delete_confirmations(user_id)",
   "CREATE INDEX IF NOT EXISTS idx_oauth_states_user ON oauth_states(user_id)",
   "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)",
   "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)",
