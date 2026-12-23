@@ -37,9 +37,11 @@
         <input class="field" id="password" type="password" minlength="8" required autocomplete="new-password" />
         <button class="btn btn-primary btn-block" type="submit">Create account</button>
       </form>
+      <p class="lede" style="font-size:0.82rem;margin:0.75rem 0 0;text-align:center">By creating an account you agree to the <a href="/terms">Terms</a> and the <a href="/privacy">Privacy Policy</a>.</p>
       <p class="lede" style="margin:1rem 0 0;text-align:center">Already have one? <a href="/login">Sign in</a></p>
     </div>
   </main>
+  <footer class="legal-foot" aria-label="Legal and support"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/support">Support</a></footer>
   <script src="/assets/app.js"></script>
   <script>
     document.getElementById("signup-form").onsubmit = async (e) => {

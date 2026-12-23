@@ -84,7 +84,7 @@ test("rebrand: visible page text never calls anything 'Amber' (AmberOne appears 
 
 test("rebrand: every page is titled with the new name and links the manifest and the Veltplan icons", () => {
   const pages = readdirSync(path.join(root, "public")).filter((f) => f.endsWith(".html"));
-  assert.equal(pages.length, 6);
+  assert.deepEqual(pages.sort(), ["app.html", "forgot-password.html", "index.html", "login.html", "privacy.html", "reset-password.html", "signup.html", "support.html", "terms.html"]);
   for (const f of pages) {
     const html = read(path.join(root, "public", f));
     const title = html.match(/<title>([^<]*)<\/title>/)?.[1];

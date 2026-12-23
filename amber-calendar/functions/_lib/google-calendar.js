@@ -1,7 +1,8 @@
 import { originFrom, nowIso } from "./core.js";
 import { openToken, sealToken } from "./secretbox.js";
 
-const CALENDAR_SCOPE =
+/** The scopes the sign-in asks Google for. Exported so the privacy page's scope list is tested against the real value. */
+export const CALENDAR_SCOPE =
   "https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/userinfo.email";
 
 export function isGoogleCalendarOAuthConfigured(env) {
@@ -57,6 +58,44 @@ export async function refreshGoogleAccessToken(env, refreshToken) {
     refresh_token: refreshToken,
     grant_type: "refresh_token",
   });
+}
+
+/**
+ * Revokes a Google grant (account deletion). Revoking the refresh token also ends every access token issued from it.
+ * Google answers 400 invalid_token for a token that is already revoked or expired: that is the state we want, so it is
+ * success. Never throws; returns { ok, status }.
+ */
+export async function revokeGoogleToken(token) {
+  try {
+    const res = await fetch("https://oauth2.googleapis.com/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }),
+    });
+    if (res.ok) return { ok: true, status: res.status };
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 400 && data?.error === "invalid_token") return { ok: true, status: res.status, alreadyInvalid: true };
+    return { ok: false, status: res.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+/**
+ * Revokes the Google grant held in a connected_accounts row (native OAuth: its sealed refresh token, else the access token).
+ * 'none' when the row holds no Google token (a pending row, or a Composio-managed link), 'revoked', or 'failed'.
+ */
+export async function revokeConnectionGrant(env, row) {
+  const meta = parseConnectionMeta(row);
+  const sealed = meta.refresh_token || meta.access_token;
+  if (!sealed) return "none";
+  let token;
+  try {
+    token = await openToken(env, sealed);
+  } catch {
+    return "failed";
+  }
+  return (await revokeGoogleToken(token)).ok ? "revoked" : "failed";
 }
 
 export function parseConnectionMeta(row) {

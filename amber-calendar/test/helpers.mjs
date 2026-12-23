@@ -36,6 +36,19 @@ export class TestD1 {
   exec(sql) {
     this.db.exec(sql);
   }
+  /** D1's db.batch(): every statement runs in one transaction and all of them roll back if one fails. */
+  async batch(statements) {
+    const out = [];
+    this.db.exec("BEGIN");
+    try {
+      for (const s of statements) out.push(await s.run());
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+    return out;
+  }
   rows(sql, ...args) {
     return this.db.prepare(sql).all(...args);
   }

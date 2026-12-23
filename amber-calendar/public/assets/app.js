@@ -55,6 +55,8 @@ window.AmberCalendar = {
   },
   async logout() {
     await this.api("/api/auth/logout", { method: "POST", body: "{}" });
+    // On a shared phone, the next person must not get this person's reminder notifications (iPhone app only; no-op in a browser).
+    if (window.VeltplanNative) await window.VeltplanNative.clear();
     location.href = "/";
   },
 };

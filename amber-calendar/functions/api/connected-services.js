@@ -7,7 +7,7 @@ import {
   linkAccount,
   listConnectedAccounts,
 } from "../_lib/composio.js";
-import { isGoogleCalendarOAuthConfigured } from "../_lib/google-calendar.js";
+import { isGoogleCalendarOAuthConfigured, revokeConnectionGrant } from "../_lib/google-calendar.js";
 
 /**
  * Connected Services API, Google Calendar only. EXTRACTED from amberone-site functions/api/connected-services.js
@@ -261,7 +261,7 @@ export async function onRequestDelete(context) {
   if (!id) return json({ error: "id query parameter required" }, 400);
 
   const existing = await db
-    .prepare("SELECT id, composio_connected_account_id FROM connected_accounts WHERE id = ? AND user_id = ?")
+    .prepare("SELECT id, composio_connected_account_id, metadata_json FROM connected_accounts WHERE id = ? AND user_id = ?")
     .bind(id, user.id)
     .first();
   if (!existing) return json({ error: "Connection not found" }, 404);
@@ -275,14 +275,18 @@ export async function onRequestDelete(context) {
     }
   }
 
+  // Native Google link: also revoke the grant at Google, so Veltplan disappears from the customer's Google account permissions
+  // (it used to be only forgotten here, leaving a live grant at Google). Best effort, like the Composio delete above.
+  const googleRevoke = await revokeConnectionGrant(context.env, existing);
+
   await db.prepare("DELETE FROM connected_accounts WHERE id = ? AND user_id = ?").bind(id, user.id).run();
   await writeAudit(db, {
     userId: user.id,
     action: "connection.disconnect",
     resourceType: "connected_account",
     resourceId: id,
-    meta: { composioDeleteError },
+    meta: { composioDeleteError, googleRevoke },
   });
 
-  return json({ ok: true, composioDeleteError });
+  return json({ ok: true, composioDeleteError, googleRevoke });
 }

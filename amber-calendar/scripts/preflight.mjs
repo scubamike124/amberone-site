@@ -204,6 +204,23 @@ export async function runPreflight({ deploy = false, build = true } = {}) {
     fail("headers: unreadable", err.message);
   }
 
+  // 6b. store-listing pages -----------------------------------------------------------------------------------------------
+  // Privacy, Terms and Support must exist and be linked from the app; every blank the operator must fill is marked
+  // "OWNER TO FILL". Blanks are expected until the owner supplies them (a warning) and fatal with --deploy (a live site must not
+  // show them).
+  try {
+    const missing = ["privacy", "terms", "support"].filter((n) => !existsSync(rel("public", `${n}.html`)));
+    missing.length ? fail("store pages: missing", missing.join(", ")) : pass("store pages: /privacy, /terms and /support exist");
+    if (!missing.length) {
+      const blanks = ["privacy", "terms", "support"].flatMap((n) => [...read("public", `${n}.html`).matchAll(/<mark class="todo">\[([^\]]*OWNER[^\]]*)\]<\/mark>/g)].map((m) => `${n}: ${m[1]}`));
+      const unique = [...new Set(blanks)];
+      unique.length ? (deploy ? fail : warn)(`store pages: ${unique.length} blank field(s) the operator must fill`, `${deploy ? "fill them before deploying: " : "expected until the owner supplies them: "}${unique.join("; ")}`) : pass("store pages: no blank operator fields remain");
+    }
+    existsSync(rel("functions", "api", "account.js")) ? pass("account deletion endpoint present (App Store 5.1.1(v))") : fail("functions/api/account.js (account deletion) is missing");
+  } catch (err) {
+    fail("store pages: unreadable", err.message);
+  }
+
   // 7. committed secrets ------------------------------------------------------------------------------------------------
   {
     const SHAPES = [

@@ -125,7 +125,7 @@ export async function onRequest(context) {
         body: `${user.name || user.email} invited you to join as ${role}.`,
         href: "/app?view=family",
       });
-      await writeAudit(db, { userId: user.id, action: "team.invite", resourceType: "team", resourceId: body.team_id, meta: { email } });
+      await writeAudit(db, { userId: user.id, action: "team.invite", resourceType: "team", resourceId: body.team_id, meta: { role } });
       return json({ id, status: "pending", emailed: false, notifiedIfAccountExists: true });
     }
 

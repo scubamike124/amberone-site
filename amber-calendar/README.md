@@ -12,6 +12,12 @@ existed, the parity matrix, the migration procedure and the open blockers.
 - `functions/_lib/` shared logic: `events.js` (event rules), `recurrence.js`, `secretbox.js` (token encryption), `core.js` (auth, sessions, audit), `schema.js` (single source of truth for `schema.sql`), Google and Composio clients.
 - `public/` the site and web app. `cron-worker/` the once-a-minute reminder trigger. `scripts/` schema generator and the AmberOne to Veltplan migration.
 
+## Store readiness
+
+`/privacy`, `/terms`, `/support` (static pages; blanks the operator must fill are marked OWNER TO FILL and block `preflight --deploy`),
+in-app account deletion (`POST /api/account`, the Account tab), and the iPhone-app design notes: [docs/DEPLOY-CHECKLIST.md](docs/DEPLOY-CHECKLIST.md),
+[docs/STORE-LISTING.md](docs/STORE-LISTING.md), [docs/IOS-GOOGLE-AUTH.md](docs/IOS-GOOGLE-AUTH.md), [docs/IOS-NATIVE-BRIDGE.md](docs/IOS-NATIVE-BRIDGE.md).
+
 ## Run the tests (no network, no credentials)
 
 ```

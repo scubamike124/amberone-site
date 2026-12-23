@@ -139,9 +139,9 @@ curl -sS https://<site-host>/api/health        # {"ok":true,"db":true,"tokenEncr
 node scripts/smoke-live.mjs https://<site-host>
 ```
 
-The smoke test (exit 0 only if all 18 checks pass) refuses to run unless the URL is given on the command line. It signs up
+The smoke test (exit 0 only if all 22 checks pass) refuses to run unless the URL is given on the command line. It signs up
 `smoke-<random>@amber-calendar-smoke.invalid`, logs in with a second session, creates / lists / deletes an event, logs out and
-proves the session is rejected afterwards; it sends no email. It leaves one throwaway user row (no delete-account endpoint). Remove them with
+proves the session is rejected afterwards; it sends no email. It deletes its throwaway account through the real account-deletion endpoint . If a run dies before that step, remove leftovers with
 `npx wrangler d1 execute amber-calendar --remote --command "DELETE FROM users WHERE email LIKE 'smoke-%@amber-calendar-smoke.invalid'"`
 (sessions, events and reminders cascade). Local rehearsal: `npx wrangler d1 execute amber-calendar --local --file=./schema.sql`, then
 `npx wrangler pages dev public --d1=DB=amber-calendar --local --port 8789 --binding TOKEN_ENCRYPTION_KEY=any-local-value-16+ --binding CRON_SECRET_HASH=<64 hex>`,

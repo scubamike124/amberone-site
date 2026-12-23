@@ -30,6 +30,7 @@
       <a href="/app?view=reminders" data-view="reminders">Reminders</a>
       <a href="/app?view=family" data-view="family">Family</a>
       <a href="/app?view=connections" data-view="connections">Google Calendar</a>
+      <a href="/app?view=account" data-view="account">Account</a>
     </div>
 
     <section id="view-calendar" hidden>
@@ -125,7 +126,34 @@
         <p class="lede" style="font-size:0.85rem;margin-top:0.75rem">Sync brings Google events into this calendar (one way). Events you create here stay here.</p>
       </div>
     </section>
+    <section id="view-account" hidden>
+      <div class="panel" style="margin-bottom:1rem">
+        <h2>Your account</h2>
+        <p class="lede" id="acct-summary">Loading…</p>
+        <p class="lede" style="font-size:0.9rem;margin-bottom:0"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="/support">Support</a></p>
+      </div>
+      <div class="panel" id="native-panel" style="margin-bottom:1rem" hidden>
+        <h2>Reminders on this device</h2>
+        <p class="lede" id="native-status">Get a notification on this device when a reminder is due, even when the app is closed.</p>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <button class="btn btn-primary" id="native-enable" type="button">Turn on device reminders</button>
+          <button class="btn btn-ghost" id="native-disable" type="button" hidden>Turn off</button>
+        </div>
+      </div>
+      <div class="panel danger-zone" id="delete-panel">
+        <h2>Delete account</h2>
+        <p class="lede">This permanently deletes your account and everything in it: your events, reminders and notifications, your Google Calendar connection (Veltplan's access at Google is revoked), and any family you own. You are removed from families you joined. It cannot be undone.</p>
+        <form id="delete-form">
+          <label class="label" for="del_password">Your password</label>
+          <input class="field" id="del_password" type="password" required autocomplete="current-password" />
+          <label class="label" for="del_confirm">Type DELETE to confirm</label>
+          <input class="field" id="del_confirm" autocomplete="off" autocapitalize="characters" required />
+          <button class="btn btn-danger" id="del_btn" type="submit" disabled>Delete my account</button>
+        </form>
+      </div>
+    </section>
   </main>
+  <footer class="legal-foot" aria-label="Legal and support"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/support">Support</a></footer>
 
   <div class="talk-dock">
     <button class="btn btn-primary" id="talk-open" type="button">Ask Veltplan</button>
@@ -137,6 +165,7 @@
   </div>
 
   <script src="/assets/app.js"></script>
+  <script src="/assets/native-bridge.js"></script>
   <script>
   (async () => {
     const A = AmberCalendar, $ = (id) => document.getElementById(id), esc = (v) => A.esc(v);
@@ -146,7 +175,7 @@
     $("logout").onclick = (e) => { e.preventDefault(); A.logout(); };
     const banner = $("banner");
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    const view = ["calendar", "reminders", "family", "connections"].includes(A.qs("view")) ? A.qs("view") : "calendar";
+    const view = ["calendar", "reminders", "family", "connections", "account"].includes(A.qs("view")) ? A.qs("view") : "calendar";
     document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("is-on", a.dataset.view === view));
     $("view-" + view).hidden = false;
     if (A.qs("error")) A.showBanner(banner, "Google Calendar could not be connected: " + A.qs("error").replace(/_/g, " "), "err");
@@ -236,6 +265,7 @@
         byDay = new Map();
         for (const e of allEvents) { const k = dayKey(new Date(e.starts_at)); (byDay.get(k) || byDay.set(k, []).get(k)).push(e); }
         renderGrid(); renderDay();
+        if (window.VeltplanNative) window.VeltplanNative.sync();
       }
       $("prev").onclick = () => { cursor.setMonth(cursor.getMonth() - 1); load(); };
       $("next").onclick = () => { cursor.setMonth(cursor.getMonth() + 1); load(); };
@@ -272,6 +302,7 @@
           <div class="row-actions">${r.status === "pending" || r.status === "sent" ? `<button class="btn btn-ghost btn-sm" data-done="${esc(r.id)}">Done</button>` : ""}<button class="btn btn-ghost btn-sm" data-rdel="${esc(r.id)}">Delete</button></div></li>`).join("")}</ul>` : `<p class="empty-state">No reminders.</p>`;
         $("reminder-list").querySelectorAll("[data-done]").forEach((b) => b.onclick = async () => { await A.api("/api/reminders", { method: "PATCH", body: JSON.stringify({ id: b.dataset.done, complete: true }) }); loadReminders(); });
         $("reminder-list").querySelectorAll("[data-rdel]").forEach((b) => b.onclick = async () => { await A.api(`/api/reminders?id=${encodeURIComponent(b.dataset.rdel)}`, { method: "DELETE" }); loadReminders(); });
+        if (window.VeltplanNative) window.VeltplanNative.sync();
       }
       $("reminder-form").onsubmit = async (e) => {
         e.preventDefault();
@@ -346,6 +377,50 @@
       };
       loadConn();
     }
+
+    /* ---------- account view ---------- */
+    if (view === "account") {
+      (async () => {
+        const { res, data } = await A.api("/api/account");
+        if (!res.ok) return $("acct-summary").textContent = data.error || "Could not load your account.";
+        const c = data.counts || {};
+        $("acct-summary").textContent = `Signed in as ${data.email}. This account holds ${c.events} event(s), ${c.reminders} reminder(s) and ${c.familiesOwned} family(ies) you own${data.googleConnected ? ", and a Google Calendar connection" : ""}.`;
+      })();
+      const delForm = $("delete-form"), delBtn = $("del_btn");
+      const ready = () => { delBtn.disabled = $("del_confirm").value.trim() !== "DELETE" || !$("del_password").value; };
+      $("del_confirm").oninput = ready; $("del_password").oninput = ready;
+      delForm.onsubmit = async (e) => {
+        e.preventDefault();
+        if ($("del_confirm").value.trim() !== "DELETE") return;
+        delBtn.disabled = true;
+        const { res, data } = await A.api("/api/account", { method: "POST", body: JSON.stringify({ password: $("del_password").value, confirm: "DELETE" }) });
+        if (!res.ok) { delBtn.disabled = false; return A.showBanner(banner, data.error || "Could not delete your account.", "err"); }
+        if (window.VeltplanNative) await window.VeltplanNative.clear();
+        const notes = [];
+        if (data.google && data.google.failed) notes.push("We could not confirm that Google access was revoked. You can remove Veltplan at myaccount.google.com/permissions.");
+        if (data.composio && data.composio.failed) notes.push("Part of the Google connection could not be removed at our integration provider; contact support if you want it checked.");
+        $("delete-panel").innerHTML = `<h2>Account deleted</h2><p class="lede">Your Veltplan account and its data have been deleted.</p>${notes.map((n) => `<p class="lede">${esc(n)}</p>`).join("")}<p><a class="btn btn-primary" href="/">Back to the start</a></p>`;
+        $("who").textContent = ""; $("logout").hidden = true;
+      };
+      if (window.VeltplanNative && window.VeltplanNative.isNative()) {
+        $("native-panel").hidden = false;
+        const paint = async () => {
+          const on = await window.VeltplanNative.isEnabled();
+          $("native-enable").hidden = on; $("native-disable").hidden = !on;
+          $("native-status").textContent = on ? "On. Veltplan schedules your upcoming reminders on this device." : "Get a notification on this device when a reminder is due, even when the app is closed.";
+        };
+        $("native-enable").onclick = async () => {
+          const r = await window.VeltplanNative.enable();
+          if (!r.ok) A.showBanner(banner, r.reason === "denied" ? "Notifications are turned off for Veltplan. Allow them in Settings, then try again." : "Device reminders are not available here.", "err");
+          paint();
+        };
+        $("native-disable").onclick = async () => { await window.VeltplanNative.disable(); paint(); };
+        paint();
+      }
+    }
+
+    /* ---------- device reminders (iPhone app only: VeltplanNative is a no-op in a browser) ---------- */
+    if (window.VeltplanNative) window.VeltplanNative.sync();
 
     /* ---------- Ask Veltplan (assistant) ---------- */
     const history = [];

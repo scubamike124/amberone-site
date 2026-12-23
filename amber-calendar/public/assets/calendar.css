@@ -33,3 +33,17 @@ body {
 .talk-dock { position: fixed; right: 1rem; bottom: 1rem; z-index: 30; }
 .nav-brand { display: inline-flex; align-items: center; gap: 0.5rem; }
 .brand-mark { border-radius: 6px; display: block; }
+/* Legal and support pages, and the footer links every page carries */
+.legal { max-width: 46rem; margin-left: auto; margin-right: auto; }
+.legal h1 { margin: 0 0 0.5rem; }
+.legal h2 { margin: 1.75rem 0 0.4rem; font-size: 1.15rem; }
+.legal p, .legal li { line-height: 1.6; font-size: 0.95rem; }
+.legal ul { padding-left: 1.2rem; }
+.legal code { font-size: 0.85em; word-break: break-all; }
+.legal-note { font-size: 0.85rem; color: var(--sand-dim); border-left: 3px solid var(--line-strong); padding-left: 0.75rem; }
+mark.todo { background: #fff3c4; color: #5c4400; padding: 0 0.25em; border-radius: 3px; font-weight: 600; }
+.legal-foot { text-align: center; padding: 1.5rem 1rem 2rem; font-size: 0.85rem; color: var(--sand-dim); }
+.legal-foot a { color: inherit; text-decoration: underline; }
+.danger-zone { border-color: rgba(193, 75, 75, 0.45); }
+.btn-danger { background: #b23b3b; border-color: #b23b3b; color: #fff; }
+.btn-danger:disabled { opacity: 0.5; cursor: not-allowed; }

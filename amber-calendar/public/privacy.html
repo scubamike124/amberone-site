@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy · Veltplan — Day Planner</title>
+  <meta name="description" content="What Veltplan — Day Planner stores, who processes it, how long it is kept, and how to delete your account." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/calendar.css" />
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/assets/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/assets/favicon-16.png" sizes="16x16" type="image/png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-title" content="Veltplan" />
+  <meta name="application-name" content="Veltplan" />
+  <meta name="theme-color" content="#2f7f86" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+</head>
+<body>
+  <nav class="nav" aria-label="Primary">
+    <a class="nav-brand" href="/"><img class="brand-mark" src="/assets/icon.svg" alt="" width="26" height="26" />Veltplan<span> Day Planner</span></a>
+    <div class="nav-links"><a href="/login">Sign in</a><a href="/signup">Create account</a></div>
+  </nav>
+  <main class="wrap legal">
+    <h1>Privacy Policy</h1>
+    <p class="lede">Veltplan — Day Planner is operated by <mark class="todo">[LEGAL ENTITY — OWNER TO FILL]</mark>. Effective <mark class="todo">[EFFECTIVE DATE — OWNER TO FILL]</mark>. Questions: <mark class="todo">[CONTACT EMAIL — OWNER TO FILL]</mark>.</p>
+    <p class="legal-note">This page describes what the product actually does. Items marked <mark class="todo">OWNER TO FILL</mark> are details only the operator can supply and are still blank.</p>
+
+    <h2>What we store</h2>
+    <ul>
+      <li><strong>Account:</strong> your email address, your name (if you give none, the part of your email before the @), and your password as a salted PBKDF2-SHA-256 hash. We never store your password itself.</li>
+      <li><strong>Calendar:</strong> the events you create (title, notes, place, start and end time, all-day flag, repeat rule, time zone, reminder lead time, the names you list as people, and whether it is private or shared with your family).</li>
+      <li><strong>Reminders and notifications:</strong> each reminder's text, due time and status, and the in-app notices created for you.</li>
+      <li><strong>Family:</strong> the family name, its members and roles, and the email addresses of people you invite. An invitation is delivered as an in-app notice to that person if they already have an account; no invitation email is sent.</li>
+      <li><strong>Google Calendar connection (optional):</strong> see below.</li>
+      <li><strong>Security and usage records:</strong> a session record for each sign-in; password-reset requests; the dates and counts of assistant requests and reminder emails (limits per account); sign-in attempt counters; for each account, up to 10 one-way hashes of network addresses it has signed in from; and an audit trail of actions on your account (such as creating or deleting an event).</li>
+    </ul>
+
+    <h2>Cookies and tracking</h2>
+    <p>Veltplan sets one cookie, <code>ac_session</code>. It keeps you signed in for 30 days, is HttpOnly and SameSite=Lax, and is Secure over HTTPS. There is no advertising or analytics code in Veltplan. The pages load two web fonts (Fraunces and Outfit) from Google Fonts, so Google receives your IP address and browser details when a page loads.</p>
+
+    <h2>Google Calendar (only if you connect it)</h2>
+    <p>If you choose Connect Google Calendar, Veltplan asks Google for these permissions: <code>https://www.googleapis.com/auth/calendar</code> and <code>https://www.googleapis.com/auth/userinfo.email</code>. Veltplan uses them to read the events of your primary Google calendar from 7 days ago to 60 days ahead and copy each event's title, notes, place, start and end time and all-day flag into your Veltplan calendar, and to read the email address of the Google account. The sync is one-way: Veltplan does not create, change or delete anything in your Google calendar. Your Google access tokens are encrypted (AES-256-GCM) before they are stored. Where the operator has set up an integration provider (Composio), the connection may instead be held by Composio on our behalf under an internal account identifier. Choosing Disconnect, or deleting your account, revokes the grant at Google and removes the stored tokens; events already copied stay in your calendar until you delete them.</p>
+
+    <h2>Who else processes your data</h2>
+    <ul>
+      <li><strong>Cloudflare</strong> hosts the site (Cloudflare Pages), runs the code and holds the database (Cloudflare D1), and sees request metadata such as IP addresses as part of providing that service.</li>
+      <li><strong>Resend</strong> delivers email: password-reset messages, and reminder emails if you choose email for a reminder. Resend receives your email address and the message text (for a reminder email: the reminder's title, notes and due time). Mail goes only to your own account address.</li>
+      <li><strong>Google</strong> (Calendar and sign-in permissions as above; Google Fonts as above).</li>
+      <li><strong>Composio</strong>, only if configured, to hold the Google connection as described above.</li>
+      <li><strong>OpenAI</strong>, only while the Veltplan Assistant is switched on for the site: the text you type to the assistant, up to your last 10 turns of that conversation, today's date and your time zone, and the calendar and reminder details the assistant reads to answer you (event titles, times, places, repeat rules, whether an event is shared, reminder titles and due times, including events family members shared with you) are sent to OpenAI to produce the reply. The conversation is not stored by Veltplan; OpenAI handles what it receives under its own terms. When the assistant is off, nothing is sent.</li>
+    </ul>
+    <p>Veltplan does not sell your data and does not contain advertising code.</p>
+
+    <h2>How long we keep it</h2>
+    <ul>
+      <li>Events, reminders, notifications, family data and your account: until you delete them or delete your account.</li>
+      <li>A sign-in session lasts 30 days; session records are removed when you log out or delete your account.</li>
+      <li>Password-reset records: removed after 7 days. Assistant and reminder-email usage counters: removed after 14 days. Assistant delete-confirmations: removed after they expire.</li>
+      <li>Sign-in attempt counters are used only for rate limiting, are keyed by a one-way hash of the email address and by the network address, and are removed by the limiter within about an hour.</li>
+      <li>Audit trail: kept while your account exists. When you delete your account the audit rows that name you lose your identity and detail, and one record remains that an account was deleted (with counts, and no name, email or account id).</li>
+      <li>Backups held by Cloudflare: <mark class="todo">[BACKUP RETENTION — OWNER TO FILL]</mark>.</li>
+    </ul>
+
+    <h2>Deleting your account</h2>
+    <p>Open <a href="/app?view=account">Account</a> in the app, enter your password and type DELETE. This deletes your account, sign-in sessions, events, reminders, notifications, Google connection and any family you own, removes you from families you joined, and revokes the Google grant. Events other family members had shared into a family you owned become private to them, and they are told that the family was closed, without your name. Notices that other people already received about you (for example that you joined their family) are theirs and stay with them. If you cannot sign in, write to <mark class="todo">[CONTACT EMAIL — OWNER TO FILL]</mark>.</p>
+
+    <h2>Your other choices</h2>
+    <p>You can edit or delete any event or reminder yourself, disconnect Google at any time, and leave a family. There is no in-app data export yet; to ask for a copy of your data, or to correct it, write to <mark class="todo">[CONTACT EMAIL — OWNER TO FILL]</mark>. Rights that depend on where you live, and the legal basis for processing: <mark class="todo">[REGIONAL RIGHTS AND LEGAL BASIS — OWNER / COUNSEL TO SUPPLY]</mark>.</p>
+
+    <h2>Changes and contact</h2>
+    <p>If this policy changes, the new version is posted here with a new effective date. Operator: <mark class="todo">[LEGAL ENTITY — OWNER TO FILL]</mark>. Contact: <mark class="todo">[CONTACT EMAIL — OWNER TO FILL]</mark>. Governing jurisdiction: <mark class="todo">[JURISDICTION — OWNER TO FILL]</mark>.</p>
+  </main>
+  <footer class="legal-foot" aria-label="Legal and support"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/support">Support</a></footer>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

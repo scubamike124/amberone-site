@@ -8,7 +8,8 @@
  * hit production by accident); it must be an origin only (no path); plain http is accepted for localhost only.
  * It signs up a throwaway address (smoke-<random>@amber-calendar-smoke.invalid, never a real mailbox), logs in with a
  * second session, creates, lists and deletes one event, logs out and proves the session is dead. It sends no email.
- * It leaves the throwaway user row behind (there is no account-delete endpoint); docs/DEPLOY.md has the cleanup SQL.
+ * It finishes by deleting the throwaway account through the real account-deletion endpoint (so the smoke test also proves
+ * deletion works on the deployed site and leaves no row behind). If a run dies before that step, docs/DEPLOY.md has the cleanup SQL.
  * Exit 0 only if every step passed.
  */
 import { randomBytes } from "node:crypto";
@@ -133,7 +134,16 @@ try {
   check("logout ends only that session", stale.res.status === 200);
   r = await call(b, "GET", "/api/auth/me");
   check("after logout the session is rejected (401)", r.res.status === 401, `status ${r.res.status}`);
-  await call(a, "POST", "/api/auth/logout");
+
+  // Account deletion (App Store 5.1.1(v)): a wrong password changes nothing, the right one deletes the account and ends the session.
+  r = await call(a, "POST", "/api/account", { password: password + "x", confirm: "DELETE" });
+  check("account deletion with a wrong password is refused (401)", r.res.status === 401, `status ${r.res.status}`);
+  r = await call(a, "POST", "/api/account", { password, confirm: "DELETE" });
+  check("account deletion succeeds", r.res.status === 200 && r.data?.deleted === true, `status ${r.res.status} ${JSON.stringify(r.data)}`);
+  r = await call(a, "GET", "/api/auth/me");
+  check("after account deletion the session is rejected (401)", r.res.status === 401, `status ${r.res.status}`);
+  r = await call(jar(), "POST", "/api/auth/login", { email, password });
+  check("after account deletion the address cannot sign in (401)", r.res.status === 401, `status ${r.res.status}`);
 } catch (err) {
   check("no unexpected error", false, err?.message || err);
 }
