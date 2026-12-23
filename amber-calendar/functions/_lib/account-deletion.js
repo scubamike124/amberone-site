@@ -113,9 +113,10 @@ export async function deleteAccountData(db, user, { external = null, summary = n
     composioFailed: external?.composio?.failed ?? 0,
   };
   statements.push(
-    // membership in other people's families, and invitations to this address (the invitee's address is personal data)
+    // membership in other people's families, and invitations to this address in ANY state (pending, rejected, removed):
+    // the invitee's address is personal data, and a declined or revoked invitation still holds it
     stmt("UPDATE team_members SET status = 'removed', user_id = NULL, invited_email = NULL WHERE user_id = ?", userId),
-    stmt("DELETE FROM team_members WHERE status = 'pending' AND lower(invited_email) = ?", email),
+    stmt("DELETE FROM team_members WHERE user_id IS NULL AND lower(invited_email) = ?", email),
     stmt("DELETE FROM reminder_attempts WHERE reminder_id IN (SELECT id FROM reminders WHERE user_id = ?)", userId),
     stmt("DELETE FROM reminders WHERE user_id = ?", userId),
     stmt("DELETE FROM calendar_events WHERE user_id = ?", userId),
@@ -139,6 +140,7 @@ export async function deleteAccountData(db, user, { external = null, summary = n
     ),
   );
 
-  if (typeof db.batch === "function") await db.batch(statements);
-  else for (const s of statements) await s.run();
+  // One transaction or nothing: never fall back to running the statements one by one, which would lose atomicity silently.
+  if (typeof db.batch !== "function") throw new Error("account deletion requires db.batch (atomic transaction)");
+  await db.batch(statements);
 }

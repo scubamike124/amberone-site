@@ -129,3 +129,15 @@ test("native bridge: the page wires it in only where intended, and sign-out and 
   assert.match(app, /VeltplanNative\.clear\(\)/, "account deletion clears device notifications");
   assert.ok(!/native-bridge/.test(readFileSync(new URL("../public/login.html", import.meta.url), "utf8")));
 });
+
+test("native bridge: sign-out and deletion (clear) forget the opt-in, so the next person on a shared phone is not auto-synced", async () => {
+  const first = load({ reminders: [rem("a", 30)] });
+  await first.window.VeltplanNative.enable();
+  assert.equal(first.store.get("veltplan.deviceReminders"), "1");
+  await first.window.VeltplanNative.clear();
+  assert.equal(first.store.has("veltplan.deviceReminders"), false, "the flag is removed");
+  assert.equal(await first.window.VeltplanNative.isEnabled(), false);
+  const out = await first.window.VeltplanNative.sync();
+  assert.equal(out.skipped, true, "a later sync does nothing until that person turns it on themselves");
+  assert.deepEqual(first.log.fetched.filter((u) => /reminders/.test(u)).length, 1, "only the first person's own enable() fetched reminders");
+});

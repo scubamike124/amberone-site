@@ -78,6 +78,12 @@ npx wrangler d1 execute amber-calendar --remote --file=./schema.sql
 and by `wrangler d1 execute --local`. Re-running it on the live database is safe (`IF NOT EXISTS`). The Functions also apply it on
 first request after each cold start, so an older database picks up new indexes automatically.
 
+> **Existing database with audit history (not needed for a fresh one):** before this release, `team.invite` audit rows stored the
+> invitee's email address in `meta_json` (`{"email": ...}`), and account deletion cannot find those by user id. A brand-new database
+> has none. If you ever migrate a database that was written by an older build, first run
+> `UPDATE audit_logs SET meta_json = NULL WHERE action = 'team.invite' AND meta_json LIKE '%"email"%';` (review the count with a
+> `SELECT COUNT(*)` first). Rows written by this build contain only the role.
+
 ## 5. Set the two generated secrets (encrypted Pages secrets) and the Worker secret
 
 ```

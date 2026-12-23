@@ -43,6 +43,23 @@ the flow: an attacker could start a flow, send the link to a victim, and receive
   exchanges the code and redirects only to the fixed scheme; `complete` refuses another user's state, an expired state, a reused
   state, and a code without a pending state; the browser flow is unchanged.
 
+## Independent-review requirements for the implementation (design text only; nothing here is implemented)
+An independent review of this design asked for four changes to `google-calendar-oauth.js` when it is built, plus two design upgrades:
+1. **Native start.** Add `onRequestPost({ native: true })`, which returns `{ url }` and writes the `oauth_states` row with an `n_` state prefix.
+2. **Native callback.** In `GET`, **before** the `getUserFromRequest` check: if the state starts with `n_` and is a pending row, do not exchange
+   the code; 302 to the app link (carrying only `code` and `state`).
+3. **Error branch.** Route the `error=` branch (the customer cancelled at Google) for `n_` states to the app link as well. Today it goes to
+   `https://<origin>/app` inside the authentication sheet, which never closes. The first draft of this design omitted it.
+4. **One exchange function.** Extract the exchange-and-store block into a shared function used by both the web `GET` and `/complete`, so the
+   two paths cannot drift (same `redirect_uri`, same sealed storage, same audit row).
+5. **Prefer a claimed https link over a custom scheme.** Use Apple's `ASWebAuthenticationSession.Callback.https(host:path:)` (iOS 17.4+; needs
+   an Associated Domains entitlement and an `apple-app-site-association` file on the host). RFC 8252 section 7.2 prefers claimed https
+   because any app can register a custom scheme. Keep `com.amberone.veltplan` only as a fallback for older iOS. (Unverified here: Apple and
+   RFC pages were not reachable.)
+6. **PKCE S256** as defence in depth: a `code_verifier` column on `oauth_states`, the `code_challenge` in the consent URL and the verifier
+   sent at exchange. Even a hijacked scheme then yields a `code` that cannot be redeemed without the server-held verifier (it already needs
+   the signed-in user and the server-held client secret).
+
 ## Shell side (the shell generator's job; Swift cannot be compiled or tested here)
 - Capacitor `@capacitor/browser` (SFSafariViewController) is the zero-Swift option; the custom scheme return needs a user tap on a
   small "Open Veltplan" page, because iOS does not always follow custom-scheme 302s inside SFSafariViewController. **Preferred:**

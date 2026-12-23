@@ -7,7 +7,7 @@ Google consent screen. Items marked **OWNER** cannot be derived and are not inve
 
 | Field | Path on the live host | Notes |
 | --- | --- | --- |
-| Privacy Policy URL (Apple, Google consent screen) | `/privacy` | `public/privacy.html`. Four blanks marked "OWNER TO FILL" |
+| Privacy Policy URL (Apple, Google consent screen) | `/privacy` | `public/privacy.html`. 16 fields marked "OWNER TO FILL" |
 | Terms of Use URL (Google consent screen; Apple EULA field if custom) | `/terms` | `public/terms.html`. Blanks: entity, contact, jurisdiction, date, warranty/liability, termination, minimum age, fees |
 | Support URL (Apple, required) | `/support` | `public/support.html`. Needs the contact address filled |
 | Marketing URL (Apple, optional) / Google "application home page" | `/` | `public/index.html` |
@@ -49,3 +49,9 @@ Recommended follow-up (not done here): self-host the two web fonts so Google Fon
 - Scopes the code requests (`functions/_lib/google-calendar.js`, pinned by a test against the privacy page): `https://www.googleapis.com/auth/calendar` (**sensitive**) and `https://www.googleapis.com/auth/userinfo.email`. The code only **reads** events. A narrower scope (`calendar.readonly` or `calendar.events.readonly`) would match what the code does and may ease Google's verification; changing it means editing the constant and the privacy page together (the test enforces that). Not changed here because the choice is the owner's.
 - Redirect URI to authorize: `https://<host>/api/google-calendar-oauth`.
 - Until Google verifies the consent screen only listed test users can connect.
+
+## Decisions that belong to the owner or counsel (not changed in code)
+- **Google scope.** The code requests the full `https://www.googleapis.com/auth/calendar` scope but only reads events. The independent
+  review recommends `calendar.events.readonly`, which eases Google verification. Changing it means changing the constant and the privacy
+  page list together (a test enforces that both agree). Owner decision.
+- **Ownership wording.** The terms say events "remain yours". That is an ownership/licence statement and needs counsel's review.

@@ -267,3 +267,36 @@ test("family invitations never put the invitee's address in the audit trail (so 
   assert.equal(rows.length, 1);
   assert.ok(!/guest/i.test(JSON.stringify(rows)), "the invitee's address is not recorded");
 });
+
+test("account: the deleted person's address is removed from invitation rows in EVERY state (pending, rejected, removed), other people's rows stay", async () => {
+  const db = await newDb();
+  const { a, catTeam2 } = await seedAccount(db);
+  const t = ts();
+  const row = (id, userId, email, status) =>
+    db.exec(`INSERT INTO team_members (id,team_id,user_id,role,invited_email,status,created_at) VALUES ('${id}','${catTeam2}',${userId ? `'${userId}'` : "NULL"},'member',${email ? `'${email}'` : "NULL"},'${status}','${t}')`);
+  row("tm_rej", null, "Ann@Example.test", "rejected");
+  row("tm_rem", null, "ann@example.test", "removed");
+  row("tm_other_rej", null, "dan@example.test", "rejected");
+  row("tm_other_rem", null, "dan@example.test", "removed");
+  row("tm_other_pend", null, "danny@example.test", "pending");
+  row("tm_anon", null, null, "removed");
+  mockNetwork();
+  const res = await del(db, a, { password: "password-123", confirm: "DELETE" });
+  assert.equal(res.status, 200);
+  assert.equal(n(db, "SELECT COUNT(*) n FROM team_members WHERE lower(invited_email) = 'ann@example.test'"), 0, "pending, rejected and removed invitations to her address are all gone");
+  assert.equal(n(db, "SELECT COUNT(*) n FROM team_members WHERE id IN ('tm_inv','tm_rej','tm_rem')"), 0);
+  assert.equal(n(db, "SELECT COUNT(*) n FROM team_members WHERE id IN ('tm_other_rej','tm_other_rem','tm_other_pend','tm_anon')"), 4, "other people's invitation rows are untouched");
+});
+
+test("account: without an atomic db.batch the deletion refuses to run (no silent statement-by-statement fallback), and says what is true about the failure", async () => {
+  const db = await newDb();
+  const { a } = await seedAccount(db);
+  mockNetwork();
+  const noBatch = new Proxy(db, { get: (t, k) => (k === "batch" ? undefined : typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+  const res = await call(account.onRequestPost, noBatch, req("/api/account", { method: "POST", cookie: a.cookie, body: { password: "password-123", confirm: "DELETE" } }), ENV);
+  assert.equal(res.status, 500);
+  assert.equal(n(db, "SELECT COUNT(*) n FROM users WHERE id = ?", a.id), 1);
+  assert.equal(n(db, "SELECT COUNT(*) n FROM calendar_events WHERE user_id = ?", a.id), 2, "nothing was deleted piecemeal");
+  assert.ok(!/Nothing was removed/.test(res.body.error), "Google or the integration provider may already have been revoked, so the message must not claim nothing happened");
+  assert.match(res.body.error, /Veltplan data was not removed/);
+});

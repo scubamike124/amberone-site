@@ -137,8 +137,12 @@
       flagSet(false);
       return api.clear();
     },
-    /** Removes every notification this app has scheduled (sign-out, account deletion, turning the feature off). Never throws. */
+    /**
+     * Removes every notification this app has scheduled (sign-out, account deletion, turning the feature off) and forgets the
+     * opt-in, so the next person to sign in on a shared phone is not synced without choosing it. Never throws.
+     */
     clear: async function () {
+      flagSet(false);
       var p = plugin();
       if (!p) return;
       try { await cancelAll(p); } catch (e) { /* nothing more to do */ }

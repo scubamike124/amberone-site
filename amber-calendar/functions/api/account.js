@@ -46,6 +46,6 @@ export async function onRequestPost(context) {
     return json({ ok: true, deleted: true, ...external }, 200, { "Set-Cookie": clearSessionCookie(context.request) });
   } catch (err) {
     console.error("account deletion failed", err);
-    return json({ error: "Your account could not be deleted just now. Nothing was removed. Please try again." }, 500);
+    return json({ error: "Your account could not be deleted just now. Your Veltplan data was not removed, although access at Google or our integration provider may already have been revoked. Please try again." }, 500);
   }
 }
