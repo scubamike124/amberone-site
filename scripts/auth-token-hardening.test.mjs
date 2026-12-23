@@ -166,15 +166,15 @@ await check("a reset link expires: after 1 hour, and a row whose expiry was stre
   const r = forgotRow.raw.prepare("SELECT created_at, expires_at FROM password_resets").get();
   assert.ok(Date.parse(r.expires_at) - Date.parse(r.created_at) <= 3600e3 + 5);
 });
-await check("issuing a new reset invalidates the previous link", async () => {
+await check("a newer request does NOT withdraw an earlier unused link (nobody can delay the owner that way); using one withdraws all the others", async () => {
   const db = await freshDb();
   const u = await addUser(db, "owner@example.test");
   const first = await issueReset(db, u.email);
   ageRows(db, "password_resets", u.id, 6);
   const second = await issueReset(db, u.email);
   assert.ok(first.token && second.token && first.token !== second.token);
-  assert.equal((await reset(db, first.token, "new-password-1")).status, 400, "old link dead");
-  assert.equal((await reset(db, second.token, "new-password-1")).status, 200);
+  assert.equal((await reset(db, first.token, "new-password-1")).status, 200, "the earlier link still works");
+  assert.equal((await reset(db, second.token, "new-password-2")).status, 400, "and using it withdrew the other link");
 });
 await check("invalid, used and expired links get the same generic answer; the token and hashes never appear in a response", async () => {
   const db = await freshDb();

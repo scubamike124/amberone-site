@@ -11,7 +11,7 @@ import { ensureSchema, hashPassword, randomSaltHex, nowIso, uid } from "../funct
 import { onRequestPost as loginPost } from "../functions/api/auth/login.js";
 import { onRequestPost as signupPost } from "../functions/api/auth/signup.js";
 import { onRequestPost as forgotPost } from "../functions/api/auth/forgot-password.js";
-import { clientIp, pruneAuthBookkeeping } from "../functions/_lib/rate-limit.js";
+import { clientIp, pruneAuthBookkeeping, recordKnownAddress } from "../functions/_lib/rate-limit.js";
 
 function makeD1() {
   const sqlite = new DatabaseSync(":memory:");
@@ -177,39 +177,79 @@ async function withMail(fn) {
 }
 const ask = (db, ip, email, env) => post(forgotPost, db, "/api/auth/forgot-password", { email }, ip, env);
 
-await check("reset flooding from 40 addresses is capped to one mail per 5 minutes, then six per 24 hours; replies identical to unknown emails", async () => {
+await check("D3: strangers cannot delay the owner's reset: it is throttled per (account, address), not per account", async () => {
   const db = await freshDb();
   const u = await addUser(db, "owner@example.test");
   await withMail(async (mails, env) => {
-    const first = await ask(db, "198.51.100.1", u.email, env);
-    assert.equal(first.status, 200);
-    assert.equal(mails.length, 1, "the owner's own first request always works");
-    const replies = [first];
-    for (let i = 2; i <= 40; i++) replies.push(await ask(db, `198.51.100.${i}`, u.email, env));
-    for (let i = 0; i < 20; i++) replies.push(await ask(db, "192.0.2.77", u.email, env));
-    assert.equal(mails.length, 1);
-    assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets WHERE user_id = ?", u.id), 1);
-    assert.ok(replies.every((r) => r.status === first.status && JSON.stringify(r.body) === JSON.stringify(first.body)), "suppressed replies are identical");
-    const unknown = await ask(db, "203.0.113.1", "nobody@example.test", env);
-    assert.equal(unknown.status, first.status);
-    assert.deepEqual(unknown.body, first.body);
-    for (let round = 0; round < 10; round++) {
-      db.raw.prepare("UPDATE password_resets SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-6 minutes') WHERE user_id = ?").run(u.id);
-      await ask(db, `192.0.2.${round + 1}`, u.email, env);
-    }
-    assert.equal(mails.length, 6, "six per 24 hours");
-    assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets WHERE user_id = ?", u.id), 6);
+    // Ten strangers (ten addresses) ask for the owner's reset first. The OLD code allowed one mail per account per 5 minutes,
+    // so the owner's own request right after them was silently dropped.
+    const strangers = [];
+    for (let i = 1; i <= 10; i++) strangers.push(await ask(db, `198.51.100.${i}`, u.email, env));
+    const before = mails.length;
+    const mine = await ask(db, "203.0.113.50", u.email, env);
+    assert.equal(mine.status, 200);
+    assert.equal(mails.length, before + 1, "the owner's request still produced a mail");
+    assert.equal(mails[mails.length - 1].to[0], u.email);
+    // Every reply is the same generic one, sent or not, and the same as for an address with no account.
+    const unknown = await ask(db, "203.0.113.51", "nobody@example.test", env);
+    for (const r of [...strangers, mine]) assert.deepEqual(r.body, unknown.body);
   });
 });
 
-await check("parallel reset requests for one account produce one reset", async () => {
+await check("D3: one address cannot repeat itself (2 mails per account per window) or fan out across accounts (per-address limit)", async () => {
   const db = await freshDb();
   const u = await addUser(db, "owner@example.test");
   await withMail(async (mails, env) => {
-    await Promise.all(Array.from({ length: 15 }, (_, i) => ask(db, `198.51.100.${i + 1}`, u.email, env)));
-    assert.equal(mails.length, 1);
-    assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets WHERE user_id = ?", u.id), 1);
+    const replies = [];
+    for (let i = 0; i < 12; i++) replies.push(await ask(db, "192.0.2.77", u.email, env));
+    assert.equal(mails.length, 2, "two mails for one (account, address) pair, then silence");
+    assert.ok(replies.every((r) => r.status === 200 && JSON.stringify(r.body) === JSON.stringify(replies[0].body)), "identical replies");
+    const db2 = await freshDb();
+    for (let i = 0; i < 30; i++) await addUser(db2, `user${i}@example.test`);
+    const before = mails.length;
+    for (let i = 0; i < 30; i++) await ask(db2, "192.0.2.88", `user${i}@example.test`, env);
+    assert.ok(mails.length - before <= 20, `one address reached ${mails.length - before} accounts (limit 20 per window)`);
   });
+});
+
+await check("D3: a distributed flood is capped at 24 mails per account per day for unknown addresses, but the owner's own addresses are exempt", async () => {
+  const db = await freshDb();
+  const u = await addUser(db, "owner@example.test");
+  const ownerRequest = new Request("https://amberone.test/x", { headers: { "CF-Connecting-IP": "203.0.113.9" } });
+  await recordKnownAddress(db, u.id, ownerRequest); // the owner has signed in from 203.0.113.9 before
+  await withMail(async (mails, env) => {
+    for (let i = 1; i <= 80; i++) await ask(db, `198.51.${i % 200}.${(i * 7) % 250 + 1}`, u.email, env);
+    assert.equal(mails.length, 24, "the mailbox flood stops at 24");
+    assert.equal(count(db, "SELECT COUNT(*) n FROM password_resets WHERE user_id = ?", u.id), 24);
+    const stranger = await ask(db, "203.0.113.200", u.email, env);
+    assert.equal(stranger.status, 200);
+    assert.equal(mails.length, 24, "another stranger gets nothing more");
+    await ask(db, "203.0.113.9", u.email, env);
+    assert.equal(mails.length, 25, "the owner's known address still gets its link");
+    assert.ok(count(db, "SELECT COUNT(*) n FROM password_resets WHERE user_id = ? AND used_at IS NULL", u.id) >= 24, "earlier links stay valid, so the mailbox always holds usable ones");
+  });
+});
+
+await check("D3: parallel requests cannot overshoot: 15 from one address make 2 links, 60 from 60 addresses make exactly 24", async () => {
+  const db = await freshDb();
+  const u = await addUser(db, "owner@example.test");
+  await withMail(async (mails, env) => {
+    await Promise.all(Array.from({ length: 15 }, () => ask(db, "198.51.100.1", u.email, env)));
+    assert.equal(mails.length, 2);
+    const db2 = await freshDb();
+    const u2 = await addUser(db2, "owner2@example.test");
+    mails.length = 0;
+    await Promise.all(Array.from({ length: 60 }, (_, i) => ask(db2, `198.51.${i}.${i + 1}`, u2.email, env)));
+    assert.equal(mails.length, 24);
+    assert.equal(count(db2, "SELECT COUNT(*) n FROM password_resets WHERE user_id = ?", u2.id), 24);
+  });
+});
+
+await check("D3: signup is limited per (email, address): strangers cannot use up an address's signup attempts", async () => {
+  const db = await freshDb();
+  for (let i = 0; i < 12; i++) await post(signupPost, db, "/api/auth/signup", { email: "victim@example.test", password: "short" }, `198.51.100.${i + 1}`);
+  const mine = await post(signupPost, db, "/api/auth/signup", { email: "victim@example.test", password: "long-enough-password" }, "203.0.113.77");
+  assert.equal(mine.status, 201, "the real owner of the address can still sign up");
 });
 
 console.log("\n=== bookkeeping ===");

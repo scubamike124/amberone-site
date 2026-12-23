@@ -160,6 +160,7 @@ export async function planAccountDeletion(db, user) {
     "files",
     "login_known_addresses",
     "password_resets",
+    "email_verifications",
     "beta_invites",
     "sessions",
   ]) {

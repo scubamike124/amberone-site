@@ -11,7 +11,7 @@ import {
   timingSafeEqual,
   writeAudit,
 } from "../../_lib/core.js";
-import { RATE_LIMITED_MESSAGE, beginTokenAttempt, retryAfterSeconds } from "../../_lib/rate-limit.js";
+import { RATE_LIMITED_MESSAGE, beginTokenAttempt, recordKnownAddress, retryAfterSeconds } from "../../_lib/rate-limit.js";
 
 /** A reset link is good for one hour from the moment it was created, whatever its stored expiry says. */
 const RESET_MAX_AGE_MS = 60 * 60_000;
@@ -65,9 +65,15 @@ export async function onRequestPost(context) {
     const salt = randomSaltHex();
     const passwordHash = await hashPassword(password, salt, iterations);
     await db
-      .prepare("UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, updated_at = ? WHERE id = ?")
-      .bind(passwordHash, salt, iterations, now, row.user_id)
+      .prepare(
+        "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?",
+      )
+      .bind(passwordHash, salt, iterations, now, now, row.user_id)
       .run();
+    // Redeeming a link that was mailed to the address proves control of the mailbox: the address is verified (D4), and the
+    // address the reset came from is remembered as this customer's own, so a new device is not turned away by the
+    // failed-login ceiling (login limiter) right after a reset.
+    await recordKnownAddress(db, row.user_id, context.request);
 
     // Whoever held the old password (or a stolen session) is signed out everywhere, and no other outstanding link — another
     // reset mail or a magic link — can be used to get back in.

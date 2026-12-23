@@ -24,6 +24,42 @@ window.AmberOne = {
     return { res, data };
   },
 
+  /**
+   * "Verify your email" box for the invitation panels: invitations are addressed to an email address, so an account must prove
+   * it can read mail sent there (a six-digit code, typed back while signed in) before it sees or answers any. Built with DOM
+   * calls and textContent only (nothing from the server is put into markup). onVerified() runs once the code is accepted.
+   */
+  verifyEmailBox(container, onVerified) {
+    if (!container) return;
+    container.textContent = "";
+    const make = (tag, props = {}, text = "") => Object.assign(document.createElement(tag), props, text ? { textContent: text } : {});
+    const note = make("p", { className: "sub" }, "To see and answer invitations, confirm that this email address is yours. We email you a six-digit code.");
+    const status = make("p", { className: "sub", role: "status" });
+    const send = make("button", { type: "button", className: "btn btn-primary btn-sm" }, "Email me a code");
+    const input = make("input", { className: "field", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, placeholder: "6-digit code" });
+    input.style.cssText = "margin:0;width:9rem";
+    input.setAttribute("aria-label", "Six-digit code");
+    const confirm = make("button", { type: "button", className: "btn btn-ghost btn-sm" }, "Confirm");
+    const row = make("div");
+    row.style.cssText = "display:flex;gap:.5rem;flex-wrap:wrap;align-items:center";
+    row.append(send, input, confirm);
+    container.append(note, row, status);
+    const post = (body) => this.api("/api/auth/verify-email", { method: "POST", body: JSON.stringify(body) });
+    send.onclick = async () => {
+      send.disabled = true;
+      const { res, data } = await post({ action: "request" });
+      status.textContent = res.ok ? (data.devCode ? `Development code: ${data.devCode}` : "Code sent. Check your email.") : data.error || "Could not send the code.";
+      send.disabled = false;
+    };
+    confirm.onclick = async () => {
+      const { res, data } = await post({ action: "confirm", code: input.value });
+      if (res.ok && data.verified) {
+        status.textContent = "Email verified.";
+        if (typeof onVerified === "function") onVerified();
+      } else status.textContent = data.error || "That code did not work.";
+    };
+  },
+
   showBanner(el, message, kind = "warn") {
     if (!el) return;
     el.className = `banner is-on ${kind}`;

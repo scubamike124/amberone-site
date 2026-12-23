@@ -78,6 +78,10 @@
       async function loadInvites() {
         const data = await (await fetch("/api/teams?action=invites", { credentials: "include" })).json().catch(() => ({}));
         const invites = data.invites || [];
+        if (data.verification_required) {
+          AmberOne.verifyEmailBox(document.getElementById("my-invites"), () => { loadInvites(); load(); });
+          return;
+        }
         document.getElementById("my-invites").innerHTML = invites.length
           ? `<ul class="list">${invites.map((i) => `<li class="list-item"><div class="meta-col"><strong>${AmberOne.esc(i.team_name)}</strong><span class="sub">${AmberOne.esc(i.role)}</span></div><div class="row-actions"><button class="btn btn-primary btn-sm" data-accept="${AmberOne.esc(i.id)}">Accept</button><button class="btn btn-ghost btn-sm" data-reject="${AmberOne.esc(i.id)}">Decline</button></div></li>`).join("")}</ul>`
           : `<div class="empty-state"><strong>No pending invitations.</strong></div>`;

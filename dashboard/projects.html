@@ -135,6 +135,11 @@
         const { res, data } = await AmberOne.api("/api/projects?action=invites");
         const invites = res.ok ? data.invites || [] : [];
         const panel = document.getElementById("invites-panel");
+        if (res.ok && data.verification_required) {
+          panel.style.display = "";
+          AmberOne.verifyEmailBox(document.getElementById("invites-list"), () => { loadInvites(); loadProjects(); });
+          return;
+        }
         if (!invites.length) { panel.style.display = "none"; return; }
         panel.style.display = "";
         document.getElementById("invites-list").innerHTML = `<ul class="list">${invites.map((i) =>

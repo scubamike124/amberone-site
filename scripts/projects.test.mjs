@@ -66,12 +66,13 @@ const db = makeD1();
 const env = { DB: db };
 await ensureSchema(db);
 
+// Fixture accounts have a verified address: invitations are shown and answered only by verified accounts (D4).
 async function makeUser(email, name) {
   const id = uid("user");
   const t = nowIso();
   db.raw
-    .prepare("INSERT INTO users (id,email,name,password_hash,password_salt,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-    .run(id, email, name, "x", "y", t, t);
+    .prepare("INSERT INTO users (id,email,name,password_hash,password_salt,email_verified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run(id, email, name, "x", "y", t, t, t);
   const { token } = await createSession(db, id);
   return { id, email, token };
 }
@@ -994,7 +995,7 @@ await check("invite_team batches: 120 people take a handful of D1 calls, not hun
   for (let i = 0; i < N; i++) {
     const uidv = uid("user");
     const email = `bulk${i}@example.com`;
-    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(uidv, email, `B${i}`, "x", "y", t, t);
+    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,email_verified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)").run(uidv, email, `B${i}`, "x", "y", t, t, t);
     db.raw.prepare("INSERT INTO team_members (id,team_id,user_id,role,invited_email,status,created_at) VALUES (?,?,?,?,?,?,?)").run(uid("tm"), bigTeam, uidv, "member", email, "active", t);
   }
   const bp = (await P(lead, "POST", "/api/projects", { name: "Bulk project", team_id: bigTeam })).data.project.id;
@@ -1352,7 +1353,7 @@ await check("invite_team pages through rosters over 200 (and says so when it sto
   for (let i = 0; i < N; i++) {
     const uidv = uid("user");
     const email = `huge${i}@example.com`;
-    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(uidv, email, `H${i}`, "x", "y", t, t);
+    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,email_verified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)").run(uidv, email, `H${i}`, "x", "y", t, t, t);
     db.raw.prepare("INSERT INTO team_members (id,team_id,user_id,role,invited_email,status,created_at) VALUES (?,?,?,?,?,?,?)").run(uid("tm"), team, uidv, "member", email, "active", t);
   }
   db.raw.exec("COMMIT");
@@ -1371,7 +1372,7 @@ await check("invite_team pages through rosters over 200 (and says so when it sto
   for (let i = 0; i < 450; i++) {
     const uidv = uid("user");
     const email = `mid${i}@example.com`;
-    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(uidv, email, `M${i}`, "x", "y", t2, t2);
+    db.raw.prepare("INSERT INTO users (id,email,name,password_hash,password_salt,email_verified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)").run(uidv, email, `M${i}`, "x", "y", t2, t2, t2);
     db.raw.prepare("INSERT INTO team_members (id,team_id,user_id,role,invited_email,status,created_at) VALUES (?,?,?,?,?,?,?)").run(uid("tm"), midTeam, uidv, "member", email, "active", t2);
   }
   const mp = (await P(mid, "POST", "/api/projects", { name: "Mid project", team_id: midTeam })).data.project.id;

@@ -88,6 +88,19 @@ export async function createNotification(db, payload) {
   }
 }
 
+/**
+ * An invitation is addressed to an email, and signup does not prove the registrant owns the address, so answering one needs
+ * a verified address (verify-email.js, or a completed password reset). The refusal is the same for every invite id, so it
+ * says nothing about whether the caller has an invitation.
+ */
+export const EMAIL_UNVERIFIED = { error: "Verify your email address to see and answer invitations.", code: "email_unverified" };
+
+/** What an invitation notification may say to an account whose address is not verified: no project, team or inviter name. */
+export function inviteNotice(account, { title, body = null }) {
+  if (account?.email_verified_at) return { title, body };
+  return { title: "You have a pending invitation", body: "Verify your email address in AmberOne to see and answer it." };
+}
+
 export function nowIso() {
   return new Date().toISOString();
 }
@@ -260,7 +273,7 @@ export async function getUserFromRequest(db, request) {
   const row = await db
     .prepare(
       `SELECT u.id, u.email, u.name, u.stripe_customer_id, u.plan_slug, u.subscription_status, u.stripe_subscription_id,
-              u.account_kind, u.beta_expires_at, s.id AS session_id
+              u.account_kind, u.beta_expires_at, u.email_verified_at, s.id AS session_id
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?
@@ -351,6 +364,7 @@ export function publicUser(row) {
     stripeCustomerId: isBeta ? null : row.stripe_customer_id || null,
     isBeta,
     betaExpiresAt: row.beta_expires_at || null,
+    emailVerified: Boolean(row.email_verified_at),
   };
 }
 
@@ -693,6 +707,17 @@ export async function ensureSchema(db) {
   last_at TEXT NOT NULL,
   PRIMARY KEY (user_id, addr_hash)
 )`,
+    `CREATE TABLE IF NOT EXISTS email_verifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+)`,
+    `CREATE INDEX IF NOT EXISTS idx_email_verifications_user ON email_verifications(user_id, created_at)`,
     `CREATE INDEX IF NOT EXISTS idx_auth_attempts_window ON auth_attempts(window_start)`,
     `CREATE INDEX IF NOT EXISTS idx_resets_created ON password_resets(created_at)`,
     `CREATE INDEX IF NOT EXISTS idx_resets_user_created ON password_resets(user_id, created_at)`,
@@ -800,6 +825,9 @@ export async function ensureSchema(db) {
     "ALTER TABLE users ADD COLUMN password_iterations INTEGER",
     "ALTER TABLE users ADD COLUMN account_kind TEXT",
     "ALTER TABLE users ADD COLUMN beta_expires_at TEXT",
+    // Set when the person proves they can read mail sent to the address (a 6-digit code, or a completed password reset).
+    // NULL for every account that predates it: only accepting an invitation needs it (D4), nothing else is gated.
+    "ALTER TABLE users ADD COLUMN email_verified_at TEXT",
     // Who created the task: the durable basis for the creator's delete right (an audit row is best-effort).
     "ALTER TABLE project_tasks ADD COLUMN created_by TEXT",
     "ALTER TABLE social_posts ADD COLUMN quality_json TEXT",

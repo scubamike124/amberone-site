@@ -1,8 +1,10 @@
 import {
+  EMAIL_UNVERIFIED,
   auditStatement,
   createNotification,
   ensureSchema,
   getUserFromRequest,
+  inviteNotice,
   isValidEmail,
   json,
   normalizeEmail,
@@ -156,13 +158,15 @@ async function inviteEmail(db, { projectId, email, role, inviter }) {
       .run();
   }
   const project = await db.prepare("SELECT name FROM projects WHERE id = ?").bind(projectId).first();
-  const account = await db.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
+  const account = await db.prepare("SELECT id, email_verified_at FROM users WHERE email = ?").bind(email).first();
   if (account) {
     await createNotification(db, {
       userId: account.id,
       kind: "invite",
-      title: `Project invite: ${project?.name || "AmberOne"}`,
-      body: `${inviter.name || inviter.email} invited you as ${role}.`,
+      ...inviteNotice(account, {
+        title: `Project invite: ${project?.name || "AmberOne"}`,
+        body: `${inviter.name || inviter.email} invited you as ${role}.`,
+      }),
       href: "/dashboard/projects",
     });
   }
@@ -186,8 +190,8 @@ async function inviteEmails(db, { projectId, emails, role, inviter }) {
       .bind(projectId, ...part)
       .all();
     for (const m of members.results || []) existing.set(m.email, m);
-    const users = await db.prepare(`SELECT id, email FROM users WHERE email IN (${marks})`).bind(...part).all();
-    for (const u of users.results || []) accounts.set(String(u.email).toLowerCase(), u.id);
+    const users = await db.prepare(`SELECT id, email, email_verified_at FROM users WHERE email IN (${marks})`).bind(...part).all();
+    for (const u of users.results || []) accounts.set(String(u.email).toLowerCase(), u);
   }
   const project = await db.prepare("SELECT name FROM projects WHERE id = ?").bind(projectId).first();
   const now = nowIso();
@@ -212,14 +216,16 @@ async function inviteEmails(db, { projectId, emails, role, inviter }) {
           .bind(uid("pm"), projectId, null, role, email, "pending", now),
       );
     }
-    const accountId = accounts.get(email);
-    if (accountId) {
+    const account = accounts.get(email);
+    if (account) {
       statements.push(
         notificationStatement(db, {
-          userId: accountId,
+          userId: account.id,
           kind: "invite",
-          title: `Project invite: ${project?.name || "AmberOne"}`,
-          body: `${inviter.name || inviter.email} invited you as ${role}.`,
+          ...inviteNotice(account, {
+            title: `Project invite: ${project?.name || "AmberOne"}`,
+            body: `${inviter.name || inviter.email} invited you as ${role}.`,
+          }),
           href: "/dashboard/projects",
         }),
       );
@@ -243,6 +249,9 @@ export async function onRequest(context) {
   if (method === "GET") {
     const action = url.searchParams.get("action");
     if (action === "invites") {
+      // Invitations are addressed to an email, which signup does not prove the registrant owns: nothing about them is shown
+      // (not even how many) until the address is verified. The reply is the same whether or not any invitation exists.
+      if (!user.email_verified_at) return json({ invites: [], verification_required: true });
       const rows = await db
         .prepare(
           `SELECT pm.id, pm.project_id, pm.role, pm.status, pm.created_at, p.name AS project_name
@@ -386,6 +395,7 @@ export async function onRequest(context) {
     }
 
     if (action === "accept" || action === "reject") {
+      if (!user.email_verified_at) return json(EMAIL_UNVERIFIED, 403);
       const invite = await db.prepare("SELECT * FROM project_members WHERE id = ?").bind(body.member_id).first();
       if (!invite || invite.status !== "pending") return json({ error: "Invite not found" }, 404);
       if (normalizeEmail(invite.invited_email) !== normalizeEmail(user.email)) {

@@ -1,6 +1,26 @@
 # CSP follow-up: `script-src`
 
-Status: **open gap, deliberately not changed in the project-management hardening PR.**
+Status: **`script-src` is now enforced with SHA-256 hashes of the 29 inline scripts (branch `claude/amberone-security-round2`, D7).**
+Section "The gap" below is the original analysis; it describes the state before that change. What shipped:
+
+- `scripts/csp.mjs` computes the hash of every served page's inline script and writes the one-line policy into `_headers`
+  (`npm run csp`). Only `script-src` was added (`'self'` plus hashes): no `default-src`, so images, styles, fonts and connections
+  are not restricted and cannot break. `frame-ancestors`, `object-src` and `base-uri` are unchanged.
+- `npm run test:csp` (and `build-check`, and `release-gate`, which deploy-clean runs) fail while `_headers` is stale, when any
+  inline script has no matching hash, when a hash allows no page, when the line exceeds 1,950 characters (Cloudflare Pages
+  limit: 2,000), or when a page gains an inline event handler, a `javascript:` URL, an external script, `eval`, a string timer,
+  `document.write` or a dynamic `<script>`.
+- Checked in a real browser (Chrome headless, `scripts/csp-browser-check.mjs`): all 38 served pages load with no CSP violation
+  and an injected inline script on the login page is refused.
+- Limits: the single line holds about 30 distinct inline scripts, so the next large page should load its code from
+  `/assets/*.js` (same origin, already allowed) instead of growing the line. Anything that rewrites HTML at the edge (Rocket
+  Loader, a Cloudflare Web Analytics beacon that injects a script, "Auto Minify" if it still exists on the zone) changes or adds
+  scripts: `scripts/verify-live.sh --round2` fetches every page as served and compares hashes, so a rewrite is caught after
+  deploy. Rollback is reverting `_headers` to the previous CSP line (one commit, one `deploy-clean`).
+- Not done (still open, lower risk): `style-src` (inline `style=` attributes), and extracting inline scripts to files, which
+  would let the policy drop the hashes.
+
+Original analysis:
 
 ## The gap
 

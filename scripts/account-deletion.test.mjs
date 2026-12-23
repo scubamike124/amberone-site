@@ -102,13 +102,14 @@ function seedEverything(db, u) {
   put(db, "files", { id: "f1", user_id: u.id, name: "a.pdf", r2_key: `amberone/users/${u.id}/f1/a.pdf`, created_at: t, updated_at: t });
   put(db, "login_known_addresses", { user_id: u.id, addr_hash: "h", last_at: t });
   put(db, "password_resets", { id: "pr1", user_id: u.id, token_hash: "th1", expires_at: t, created_at: t });
+  put(db, "email_verifications", { id: "ev1", user_id: u.id, email: u.email || "x@example.test", code_hash: "ch1", expires_at: t, created_at: t });
   put(db, "beta_invites", { id: "bi1", user_id: u.id, token_hash: "th2", expires_at: t, created_at: t });
   db.raw.exec("CREATE TABLE IF NOT EXISTS magic_logins (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, next_path TEXT, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)");
   put(db, "magic_logins", { id: "ml1", user_id: u.id, token_hash: "th3", expires_at: t, created_at: t });
   put(db, "billing_events", { id: "be1", user_id: u.id, type: "invoice.paid", stripe_id: "evt_1", payload_json: '{"amount":4900}', created_at: t });
   put(db, "audit_logs", { id: "al1", user_id: u.id, action: "login", created_at: t });
 }
-const PERSONAL = ["conversations", "messages", "memories", "calendar_events", "reminders", "notifications", "connected_accounts", "onboarding_state", "notes", "lists", "list_items", "briefings", "crm_contacts", "appointments", "meeting_prep", "automations", "business_profiles", "social_posts", "files", "login_known_addresses", "password_resets", "beta_invites", "magic_logins", "sessions"];
+const PERSONAL = ["conversations", "messages", "memories", "calendar_events", "reminders", "notifications", "connected_accounts", "onboarding_state", "notes", "lists", "list_items", "briefings", "crm_contacts", "appointments", "meeting_prep", "automations", "business_profiles", "social_posts", "files", "login_known_addresses", "password_resets", "email_verifications", "beta_invites", "magic_logins", "sessions"];
 
 console.log("\n=== refusals leave everything in place ===");
 await check("no session: 401; beta account: 403; missing confirmation: 400; no password: 400", async () => {

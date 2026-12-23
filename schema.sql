@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TEXT NOT NULL
 );
 
+-- Six-digit codes mailed to prove an account can read its address (needed only to accept an invitation; users.email_verified_at).
+CREATE TABLE IF NOT EXISTS email_verifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_verifications_user ON email_verifications(user_id, created_at);
+
 -- Login/signup/forgot-password attempt counters (one row per bucket per 15-minute window).
 CREATE TABLE IF NOT EXISTS auth_attempts (
   bucket TEXT NOT NULL,

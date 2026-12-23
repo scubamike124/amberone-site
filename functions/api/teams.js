@@ -1,6 +1,8 @@
 import {
+  EMAIL_UNVERIFIED,
   createNotification,
   ensureSchema,
+  inviteNotice,
   getUserFromRequest,
   isValidEmail,
   json,
@@ -23,9 +25,10 @@ const REQUIRED_IDS = {
 };
 
 async function notifyEmailUser(db, email, payload) {
-  const row = await db.prepare("SELECT id FROM users WHERE email = ?").bind(normalizeEmail(email)).first();
+  const row = await db.prepare("SELECT id, email_verified_at FROM users WHERE email = ?").bind(normalizeEmail(email)).first();
   if (!row) return null;
-  return createNotification(db, { userId: row.id, ...payload });
+  const { title, body, ...rest } = payload;
+  return createNotification(db, { userId: row.id, ...rest, ...inviteNotice(row, { title, body }) });
 }
 
 export async function onRequest(context) {
@@ -60,6 +63,7 @@ export async function onRequest(context) {
     const action = url.searchParams.get("action");
 
     if (action === "invites") {
+      if (!user.email_verified_at) return json({ invites: [], verification_required: true });
       const rows = await db
         .prepare(
           `SELECT tm.id, tm.team_id, tm.role, tm.invited_email, tm.status, tm.created_at, t.name AS team_name
@@ -146,6 +150,7 @@ export async function onRequest(context) {
     }
 
     if (body.action === "accept" || body.action === "reject") {
+      if (!user.email_verified_at) return json(EMAIL_UNVERIFIED, 403);
       const invite = await db.prepare("SELECT * FROM team_members WHERE id = ?").bind(body.member_id).first();
       if (!invite || invite.status !== "pending") return json({ error: "Invite not found" }, 404);
       if (normalizeEmail(invite.invited_email) !== normalizeEmail(user.email)) {

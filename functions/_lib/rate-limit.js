@@ -75,15 +75,17 @@ export async function peekAttempts(db, bucket, now = Date.now()) {
 }
 
 /**
- * Charges one `action` attempt to the caller's IP and to the email (when given). Both counters are charged on every
- * call (no short-circuit), so an attacker cannot probe one limit without spending the other. True when allowed.
- * Used by signup, where an address already registered is a 409 anyway; login and forgot-password use the per-(email,
- * address) schemes below so that nobody who merely knows an email can lock its owner out.
+ * Charges one `action` attempt to the caller's IP and, when an email is given, to the (email, caller's address) pair. Both
+ * counters are charged on every call (no short-circuit), so an attacker cannot probe one limit without spending the other.
+ * True when allowed. Used by signup. The email bucket is keyed on the caller's own address too (it used to be per email
+ * across all addresses): ten requests from strangers for one address must not stop that address's real owner from
+ * signing up. Login and forgot-password use the per-(email, address) schemes below.
  */
 export async function allowAuthAttempt(db, request, action, email = null, now = Date.now()) {
-  const ipOk = await takeAttempt(db, `${action}:ip:${clientIp(request)}`, { limit: AUTH_IP_LIMIT, now });
+  const ip = clientIp(request);
+  const ipOk = await takeAttempt(db, `${action}:ip:${ip}`, { limit: AUTH_IP_LIMIT, now });
   let emailOk = true;
-  if (email) emailOk = await takeAttempt(db, `${action}:email:${await sha256Hex(String(email).toLowerCase())}`, { limit: AUTH_EMAIL_LIMIT, now });
+  if (email) emailOk = await takeAttempt(db, `${action}:pair:${await sha256Hex(String(email).toLowerCase())}:${ip}`, { limit: AUTH_EMAIL_LIMIT, now });
   return ipOk && emailOk;
 }
 
@@ -118,7 +120,7 @@ export async function recordKnownAddress(db, userId, request, now = new Date()) 
   }
 }
 
-async function isKnownAddress(db, email, request) {
+export async function isKnownAddress(db, email, request) {
   const user = await db.prepare("SELECT id FROM users WHERE email = ?").bind(String(email).toLowerCase()).first();
   if (!user) return false;
   const row = await db
@@ -185,6 +187,21 @@ export async function allowForgotAttempt(db, request, email, now = Date.now()) {
   const pairOk = await takeAttempt(db, `forgot:pair:${emailHash}:${ip}`, { limit: AUTH_EMAIL_LIMIT, now });
   const ipOk = await takeAttempt(db, `forgot:ip:${ip}`, { limit: AUTH_IP_LIMIT, now });
   return pairOk && ipOk;
+}
+
+/** Reset mails per (account, requesting address) per window: a person who asks twice still gets two links, a flood does not. */
+export const FORGOT_SEND_PAIR_LIMIT = 2;
+/**
+ * Reset mails per account per 24 hours that requests from addresses the account has never signed in from (or reset from)
+ * may cause in total. It only protects the mailbox from a distributed flood; it is NOT a lockout: the account's own known
+ * addresses are not counted against it, and links mailed earlier stay valid for their hour, so the owner can always use one.
+ */
+export const RESET_STRANGER_DAILY_CAP = 24;
+
+/** Counts one mail for this (account, requesting address) pair; false once FORGOT_SEND_PAIR_LIMIT is used up in the window. */
+export async function allowForgotSend(db, request, email, now = Date.now()) {
+  const emailHash = await sha256Hex(String(email).toLowerCase());
+  return takeAttempt(db, `forgot:send:${emailHash}:${clientIp(request)}`, { limit: FORGOT_SEND_PAIR_LIMIT, now });
 }
 
 /** Failed redemptions of ONE token value (by hash prefix) from one address per window. */

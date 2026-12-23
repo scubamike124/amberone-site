@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "wrangler pages dev . --d1=DB=amberone --local --port 8788",
     "build": "node scripts/build-check.mjs",
+    "csp": "node scripts/csp.mjs --write",
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 execute amberone --local --file=./schema.sql",
     "db:migrate:remote": "wrangler d1 execute amberone --remote --file=./schema.sql",
@@ -19,6 +20,8 @@
     "test:tokens": "node --no-warnings scripts/auth-token-hardening.test.mjs",
     "test:deletion": "node --no-warnings scripts/account-deletion.test.mjs",
     "test:review": "node --no-warnings scripts/review-fixes.test.mjs",
+    "test:round2": "node --no-warnings scripts/security-round2.test.mjs",
+    "test:csp": "node --no-warnings scripts/csp.test.mjs",
     "test:projects": "node --no-warnings scripts/projects.test.mjs",
     "test:smoke": "node scripts/smoke.mjs",
     "test:e2e": "node scripts/e2e-customer-journey.mjs",

@@ -30,6 +30,9 @@ const required = [
   "functions/api/auth/reset-password.js",
   "functions/api/auth/delete-account.js",
   "functions/_lib/account-deletion.js",
+  "functions/_lib/mail.js",
+  "functions/api/auth/verify-email.js",
+  "scripts/csp.mjs",
   "functions/_lib/core.js",
   "functions/_middleware.js",
   "schema.sql",
@@ -59,6 +62,13 @@ function walk(dir) {
     else if (name.endsWith(".js")) out.push(p);
   }
   return out;
+}
+
+// The script-src policy in _headers is generated from the pages' inline scripts: a stale file would break pages.
+const { headersFile } = await import("./csp.mjs");
+if (readFileSync(path.join(root, "_headers"), "utf8") !== headersFile()) {
+  console.error(JSON.stringify({ ok: false, error: "_headers is stale: an inline script changed. Run npm run csp" }));
+  process.exit(1);
 }
 
 const fnFiles = walk(path.join(root, "functions"));

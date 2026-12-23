@@ -19,38 +19,10 @@ import {
   writeAudit,
 
 } from "../../_lib/core.js";
-import { allowForgotAttempt } from "../../_lib/rate-limit.js";
+import { sendTransactional } from "../../_lib/mail.js";
+import { RESET_STRANGER_DAILY_CAP, allowForgotAttempt, allowForgotSend, isKnownAddress } from "../../_lib/rate-limit.js";
 
-/** At most one reset mail per account per 5 minutes and six per 24 hours, across all requesting addresses. */
-const RESET_MIN_GAP_MS = 5 * 60_000;
-const RESET_MAX_PER_DAY = 6;
 const GENERIC_REPLY = { ok: true, message: "If that email exists, a reset link was sent." };
-
-
-
-async function sendResend({ apiKey, from, to, subject, html }) {
-
-  const mail = await fetch("https://api.resend.com/emails", {
-
-    method: "POST",
-
-    headers: {
-
-      Authorization: `Bearer ${apiKey}`,
-
-      "Content-Type": "application/json",
-
-    },
-
-    body: JSON.stringify({ from, to: [to], subject, html }),
-
-  });
-
-  const text = await mail.text();
-
-  return { ok: mail.ok, status: mail.status, text: text.slice(0, 400) };
-
-}
 
 
 
@@ -64,49 +36,32 @@ async function issueReset(context, db, user, email) {
   const id = uid("reset");
   const created = nowIso();
   const expires = new Date(Date.now() + 1000 * 60 * 60).toISOString();
-  // Per-customer cap, whatever addresses the requests come from: one reset mail per 5 minutes and six per 24 hours for
-  // each account, so many addresses (or many requests) cannot flood one person's mailbox or grow password_resets. The check
-  // and the insert are ONE statement, so parallel requests cannot both pass it. A suppressed request gets exactly the reply
-  // a sent one does (nothing sent or stored).
+  // Throttling is per (account, requesting address) and per requesting address, never one shared lockout per account: a
+  // stranger who knows the email can use up only THEIR OWN allowance, so the owner's request is never delayed by theirs.
+  // Mail-flood protection for the mailbox: two mails per (account, address) per window (allowForgotSend), and at most
+  // RESET_STRANGER_DAILY_CAP mails per 24 hours caused by addresses the account has never signed in from. The owner's own
+  // known addresses are exempt from that daily cap, and earlier links stay valid for their hour (they are no longer
+  // withdrawn by a newer request), so there is nothing a third party can do to keep the owner from resetting. The
+  // cap check and the insert are ONE statement, so parallel requests cannot both pass it. A suppressed request gets exactly
+  // the reply a sent one does (nothing sent or stored).
+  if (!(await allowForgotSend(db, context.request, email))) return { resetUrl: null, emailed: false };
+  const known = (await isKnownAddress(db, email, context.request)) ? 1 : 0;
   const inserted = await db
     .prepare(
       `INSERT INTO password_resets (id, user_id, token_hash, expires_at, used_at, created_at)
        SELECT ?, ?, ?, ?, NULL, ?
-       WHERE (SELECT COUNT(*) FROM password_resets WHERE user_id = ? AND created_at > ?) = 0
-         AND (SELECT COUNT(*) FROM password_resets WHERE user_id = ? AND created_at > ?) < ?`,
+       WHERE ? = 1 OR (SELECT COUNT(*) FROM password_resets WHERE user_id = ? AND created_at > ?) < ?`,
     )
-    .bind(
-      id,
-      user.id,
-      tokenHash,
-      expires,
-      created,
-      user.id,
-      new Date(Date.now() - RESET_MIN_GAP_MS).toISOString(),
-      user.id,
-      new Date(Date.now() - 24 * 3_600_000).toISOString(),
-      RESET_MAX_PER_DAY,
-    )
+    .bind(id, user.id, tokenHash, expires, created, known, user.id, new Date(Date.now() - 24 * 3_600_000).toISOString(), RESET_STRANGER_DAILY_CAP)
     .run();
   if (inserted?.meta?.changes !== 1) return { resetUrl: null, emailed: false };
-  // Only the newest link works: any earlier unused link for this account is withdrawn now that a new one exists.
-  await db.prepare("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND id != ? AND used_at IS NULL").bind(created, user.id, id).run();
   await writeAudit(db, { userId: user.id, action: "auth.reset_requested", resourceType: "password_reset", resourceId: id });
 
   const origin = new URL(context.request.url);
   const resetUrl = `${origin.protocol}//${origin.host}/reset-password?token=${encodeURIComponent(token)}`;
   const html = `<p>Hi${user.name ? ` ${escapeHtml(user.name)}` : ""},</p><p>Reset your AmberOne password:</p><p><a href="${escapeHtml(resetUrl)}">${escapeHtml(resetUrl)}</a></p><p>This link expires in 1 hour.</p>`;
 
-  const resendKey = context.env.RESEND_API_KEY;
-  let emailed = false;
-  if (resendKey) {
-    const primaryFrom = context.env.EMAIL_FROM || "AmberOne <onboarding@resend.dev>";
-    let result = await sendResend({ apiKey: resendKey, from: primaryFrom, to: user.email, subject: "Reset your AmberOne password", html });
-    if (!result.ok && !/onboarding@resend\.dev/i.test(primaryFrom)) {
-      result = await sendResend({ apiKey: resendKey, from: "AmberOne <onboarding@resend.dev>", to: user.email, subject: "Reset your AmberOne password", html });
-    }
-    emailed = result.ok;
-  }
+  const emailed = await sendTransactional(context.env, { to: user.email, subject: "Reset your AmberOne password", html });
   return { resetUrl, emailed };
 }
 
