@@ -58,6 +58,8 @@ async function denyMint(context, db) {
 async function ensureBetaUser(db, env, { email, name, expiresAt }) {
   const existing = await db.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
   const ts = nowIso();
+  // A real customer's account must never be turned into a beta account (that would wipe its Stripe ids and plan).
+  if (existing && !isBetaAccount(existing)) return null;
   if (existing) {
     await db
       .prepare(
@@ -183,6 +185,9 @@ export async function onRequestPost(context) {
   const name = String(body.name || BETA_NAME).trim() || BETA_NAME;
 
   const user = await ensureBetaUser(db, context.env, { email, name, expiresAt });
+  if (!user) {
+    return json({ error: "That address already has a regular account. Use a different address for a beta invite.", code: "not_beta_account" }, 409);
+  }
   await seedBetaWorkspace(db, user);
 
   const token = randomToken(32);

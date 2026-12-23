@@ -28,6 +28,8 @@ const required = [
   "functions/api/auth/me.js",
   "functions/api/auth/forgot-password.js",
   "functions/api/auth/reset-password.js",
+  "functions/api/auth/delete-account.js",
+  "functions/_lib/account-deletion.js",
   "functions/_lib/core.js",
   "functions/_middleware.js",
   "schema.sql",

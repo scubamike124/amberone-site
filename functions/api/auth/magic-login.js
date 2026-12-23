@@ -16,6 +16,7 @@ import {
   uid,
   writeAudit,
 } from "../../_lib/core.js";
+import { isBetaAccount } from "../../_lib/beta.js";
 import { RATE_LIMITED_MESSAGE, beginTokenAttempt, retryAfterSeconds, takeAttempt, AUTH_IP_LIMIT, clientIp } from "../../_lib/rate-limit.js";
 
 const DEFAULT_NEXT = "/dashboard/connections";
@@ -43,6 +44,25 @@ async function ensureMagicTable(db) {
     .run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_magic_logins_hash ON magic_logins(token_hash)`).run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_magic_logins_user_created ON magic_logins(user_id, created_at)`).run();
+}
+
+/** Addresses on this suffix are the platform's own assist accounts (for example owner-assist@amberone.local). */
+const ASSIST_DEFAULT_SUFFIX = "@amberone.local";
+
+/**
+ * The assist secret may sign in only as an account that exists for assist and testing: an assist address (the built-in
+ * suffix, or any entry of the ASSIST_LOGIN_EMAILS list: exact addresses, or "@domain" suffixes) or an existing beta account.
+ * It can no longer sign in as, or create, an account for an arbitrary customer address.
+ */
+async function assistMayUse(db, env, email) {
+  const list = String(env.ASSIST_LOGIN_EMAILS || "")
+    .split(",")
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+  if (email.endsWith(ASSIST_DEFAULT_SUFFIX)) return true;
+  if (list.some((entry) => (entry.startsWith("@") ? email.endsWith(entry) : email === entry))) return true;
+  const existing = await db.prepare("SELECT account_kind, plan_slug FROM users WHERE email = ?").bind(email).first();
+  return Boolean(existing) && isBetaAccount(existing);
 }
 
 async function ensureAssistUser(db, email, name, env) {
@@ -91,6 +111,9 @@ export async function onRequestPost(context) {
     const body = await readJson(context.request);
     const email = String(body.email || "owner-assist@amberone.local").trim().toLowerCase();
     if (!isValidEmail(email)) return json({ error: "Valid email required" }, 400, NO_LEAK);
+    if (!(await assistMayUse(db, context.env, email))) {
+      return json({ error: "This address is not enabled for assist sign-in.", code: "assist_not_allowed" }, 403, NO_LEAK);
+    }
     const nextPath = safeNextPath(body.next, DEFAULT_NEXT);
     const name = String(body.name || "AmberOne Owner").trim().slice(0, 120) || "AmberOne Owner";
 

@@ -48,6 +48,18 @@
           <a class="btn btn-ghost" href="/forgot-password">Reset password</a>
           <button class="btn btn-primary" data-logout type="button" style="margin-left:0.5rem">Log out</button>
         </div>
+        <div class="panel" id="delete-panel" style="margin-top:1rem">
+          <h2>Delete account</h2>
+          <p class="lede">Permanently deletes your account and the data in it: notes, memories, reminders, calendar, files and connections. A paid subscription is cancelled. Projects others use are handed to another member; what you wrote there stays without your name. Payment records are kept as the law requires, without a link to you. This cannot be undone.</p>
+          <form id="delete-form" novalidate>
+            <div id="delete-msg" class="banner"></div>
+            <label class="label" for="del-password">Password</label>
+            <input class="field" id="del-password" name="password" type="password" autocomplete="current-password" required />
+            <label class="label" for="del-confirm">Type DELETE to confirm</label>
+            <input class="field" id="del-confirm" name="confirm" type="text" autocomplete="off" required />
+            <button class="btn btn-ghost" type="submit" id="delete-btn">Delete my account</button>
+          </form>
+        </div>
       </section>
     </div>
   </main>
@@ -62,6 +74,33 @@
       if (user.isBeta) {
         const until = user.betaExpiresAt ? new Date(user.betaExpiresAt).toLocaleString() : "the end of the beta";
         document.querySelector(".lede").textContent = `Temporary beta access. Expires ${until}. This is not the owner account.`;
+      }
+      const delForm = document.getElementById("delete-form");
+      if (user.isBeta) {
+        document.getElementById("delete-panel").hidden = true;
+      } else {
+        delForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const msg = document.getElementById("delete-msg");
+          const btn = document.getElementById("delete-btn");
+          msg.className = "banner"; msg.textContent = "";
+          if (document.getElementById("del-confirm").value.trim() !== "DELETE") {
+            AmberOne.showBanner(msg, "Type DELETE to confirm.", "err");
+            return;
+          }
+          if (!confirm("Delete your account and all its data permanently?")) return;
+          btn.disabled = true;
+          const { res, data } = await AmberOne.api("/api/auth/delete-account", {
+            method: "POST",
+            body: JSON.stringify({ password: document.getElementById("del-password").value, confirm: "DELETE" }),
+          });
+          if (res.ok) {
+            location.href = "/";
+            return;
+          }
+          AmberOne.showBanner(msg, data.error || "Could not delete the account.", "err");
+          btn.disabled = false;
+        });
       }
       const { res, data } = await AmberOne.api("/api/audit");
       if (!res.ok) {

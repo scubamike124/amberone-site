@@ -6,12 +6,15 @@
  * 1. forgot-password answers identically for unknown and known addresses even when mail cannot be sent, and does its
  *    work after the reply when a background hook (waitUntil) exists.
  * 2. beta-invite (mint/revoke with the assist secret or bootstrap token): wrong guesses are limited per address.
+ * 3. D5: beta-invite never converts a real customer's account (Stripe ids, plan and password survive).
+ * 4. D6: the assist secret signs in only as assist/beta accounts, never as (or creating) an arbitrary customer address.
  */
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { ensureSchema, hashPassword, randomSaltHex, nowIso, uid } from "../functions/_lib/core.js";
 import { onRequestPost as forgotPost } from "../functions/api/auth/forgot-password.js";
 import { onRequestPost as betaPost } from "../functions/api/auth/beta-invite.js";
+import { onRequestPost as magicPost } from "../functions/api/auth/magic-login.js";
 
 function makeD1() {
   const sqlite = new DatabaseSync(":memory:");
@@ -105,6 +108,56 @@ await check("the right secret, no secret and a wrong secret behave as before (20
   assert.equal((await call(betaPost, db, "/api/auth/beta-invite", { env, headers: { "X-Assist-Secret": "fixture-assist-secret" }, body: { email: "b@example.test" } })).status, 201);
   assert.equal((await call(betaPost, db, "/api/auth/beta-invite", { env })).status, 401);
   assert.equal((await call(betaPost, db, "/api/auth/beta-invite", { env, headers: { "X-Assist-Secret": "nope" } })).status, 401);
+});
+
+console.log("\n=== D5: beta-invite cannot convert a real customer ===");
+await check("a customer with Stripe ids gets 409 and keeps ids, plan and password; no invite or session is created", async () => {
+  const db = await freshDb();
+  const id = await addUser(db, "customer@example.test");
+  db.raw.prepare("UPDATE users SET stripe_customer_id='cus_1', stripe_subscription_id='sub_1', plan_slug='pro', subscription_status='active' WHERE id=?").run(id);
+  const before = db.raw.prepare("SELECT password_hash, password_salt FROM users WHERE id=?").get(id);
+  const res = await call(betaPost, db, "/api/auth/beta-invite", { env: { ASSIST_LOGIN_SECRET: "s" }, headers: { "X-Assist-Secret": "s" }, body: { email: "Customer@Example.test" } });
+  assert.equal(res.status, 409);
+  assert.ok(!/token=|url/.test(res.text), "no link minted");
+  const row = db.raw.prepare("SELECT * FROM users WHERE id=?").get(id);
+  assert.equal(row.stripe_customer_id, "cus_1");
+  assert.equal(row.stripe_subscription_id, "sub_1");
+  assert.equal(row.plan_slug, "pro");
+  assert.equal(row.subscription_status, "active");
+  assert.equal(row.password_hash, before.password_hash);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM beta_invites").get().n, 0);
+});
+await check("re-inviting an existing beta address and inviting a new address still work", async () => {
+  const db = await freshDb();
+  const env = { ASSIST_LOGIN_SECRET: "s" };
+  const h = { "X-Assist-Secret": "s" };
+  assert.equal((await call(betaPost, db, "/api/auth/beta-invite", { env, headers: h, body: { email: "tester@example.test" } })).status, 201);
+  assert.equal((await call(betaPost, db, "/api/auth/beta-invite", { env, headers: h, body: { email: "tester@example.test" }, ip: "198.51.100.9" })).status, 201);
+});
+
+console.log("\n=== D6: assist secret is limited to assist and beta accounts ===");
+const assistCall = (db, email, env = {}, ip = "203.0.113.5") =>
+  call(magicPost, db, "/api/auth/magic-login", { env: { ASSIST_LOGIN_SECRET: "s", AUTH_SLOWDOWN_MS: "0", ...env }, headers: { "X-Assist-Secret": "s" }, body: { email }, ip });
+await check("a real customer address and an unknown address are refused (403), no account is created, no link is minted", async () => {
+  const db = await freshDb();
+  await addUser(db, "customer@example.test");
+  const a = await assistCall(db, "customer@example.test");
+  const b = await assistCall(db, "stranger@example.test", {}, "203.0.113.6");
+  assert.equal(a.status, 403);
+  assert.equal(b.status, 403);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM users").get().n, 1);
+  const hasTable = db.raw.prepare("SELECT name FROM sqlite_master WHERE name='magic_logins'").get();
+  assert.equal(hasTable ? db.raw.prepare("SELECT COUNT(*) n FROM magic_logins").get().n : 0, 0);
+});
+await check("the built-in assist address, an existing beta account and an ASSIST_LOGIN_EMAILS entry still work", async () => {
+  const db = await freshDb();
+  assert.equal((await assistCall(db, "owner-assist@amberone.local", {}, "203.0.113.11")).status, 200);
+  const betaId = await addUser(db, "beta1@example.test");
+  db.raw.prepare("UPDATE users SET account_kind='beta', plan_slug='beta_full' WHERE id=?").run(betaId);
+  assert.equal((await assistCall(db, "beta1@example.test", {}, "203.0.113.12")).status, 200);
+  assert.equal((await assistCall(db, "qa@example.test", { ASSIST_LOGIN_EMAILS: "qa@example.test" }, "203.0.113.13")).status, 200);
+  assert.equal((await assistCall(db, "x@team.example.test", { ASSIST_LOGIN_EMAILS: "@team.example.test" }, "203.0.113.14")).status, 200);
+  assert.equal((await assistCall(db, "other@example.test", { ASSIST_LOGIN_EMAILS: "qa@example.test" }, "203.0.113.15")).status, 403);
 });
 
 console.log(failures ? `\n${failures} FAILED` : "\nreview-fixes: all checks passed");

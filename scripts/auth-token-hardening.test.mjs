@@ -58,7 +58,7 @@ const parse = (r) => ({ ...r, body: (() => { try { return JSON.parse(r.text); } 
 
 const call = (handler, db, path, { method = "POST", body, ip, env = {}, headers = {} } = {}) =>
   handler({
-    env: { DB: db, AUTH_SLOWDOWN_MS: "0", ASSIST_LOGIN_SECRET: ASSIST, ...env },
+    env: { DB: db, AUTH_SLOWDOWN_MS: "0", ASSIST_LOGIN_SECRET: ASSIST, ASSIST_LOGIN_EMAILS: "@example.test", ...env },
     request: new Request(`https://amberone.test${path}`, {
       method,
       headers: { "content-type": "application/json", ...(ip ? { "CF-Connecting-IP": ip } : {}), ...headers },
