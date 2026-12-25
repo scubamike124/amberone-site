@@ -11,6 +11,7 @@ import { sha256Hex } from "../functions/_lib/core.js";
 import * as calendar from "../functions/api/calendar.js";
 import * as reminders from "../functions/api/reminders.js";
 import * as cron from "../functions/api/cron/reminders.js";
+import { runTool } from "../functions/api/talk.js";
 
 const CRON_ENV = { CRON_SECRET_HASH: await sha256Hex("k") };
 const runCron = (db) => call(cron.onRequestPost, db, req("/api/cron/reminders", { method: "POST", headers: { "X-Cron-Secret": "k" } }), CRON_ENV);
@@ -155,6 +156,38 @@ test("an all-day event is shown on its own date, wherever the viewer is; a timed
   assert.equal(A.eventDayKey(null), "");
   const html = readFileSync(new URL("../public/app.html", import.meta.url), "utf8");
   assert.match(html, /const k = A\.eventDayKey\(e\);/, "the month grid and the day list bucket events with the helper");
+});
+
+test("a bare date on an event that has a zone is that day on the event's own clock, not UTC midnight", async (t) => {
+  clock(t, "2027-01-02T18:00:00Z");
+  const db = await newDb();
+  const u = await addUser(db);
+  const A = loadClient();
+  const LA = "America/Los_Angeles";
+  // West of Greenwich the date's UTC midnight is still the evening before, so the event showed on 4 January.
+  // The assistant ("my birthday is on the 5th, all day"): the event takes the customer's zone
+  const said = await runTool("create_calendar_event", { title: "Birthday", starts_at: "2027-01-05", all_day: true }, { db, user: u, timeZone: LA });
+  assert.equal(said.data.starts_at, "2027-01-05T08:00:00.000Z", "midnight in Los Angeles");
+  // the API with the event's zone, and a bare end date
+  const made = await post(db, u, { title: "Trip", starts_at: "2027-01-09", ends_at: "2027-01-10", all_day: true, timezone: LA });
+  assert.deepEqual([made.status, made.body.event.starts_at, made.body.event.ends_at], [201, "2027-01-09T08:00:00.000Z", "2027-01-10T08:00:00.000Z"]);
+  const seen = await list(db, u, "2027-01-01T00:00:00Z", "2027-01-31T00:00:00Z");
+  assert.deepEqual(seen.body.events.map((e) => [e.title, e.timezone, A.eventDayKey(e)]), [["Birthday", LA, "2027-01-05"], ["Trip", LA, "2027-01-09"]], "each is shown on the date that was given");
+  // moving it to another date
+  const moved = await patch(db, u, { id: made.body.event.id, starts_at: "2027-01-14", ends_at: "2027-01-15" });
+  assert.deepEqual([moved.body.event.starts_at, moved.body.event.ends_at, A.eventDayKey(moved.body.event)], ["2027-01-14T08:00:00.000Z", "2027-01-15T08:00:00.000Z", "2027-01-14"]);
+  // "remind me on 5 January" is the start of that day for the customer, not 4 pm on the 4th
+  const reminder = await runTool("create_reminder", { title: "Renew passport", due_at: "2027-01-05" }, { db, user: u, timeZone: LA });
+  assert.equal(reminder.data.due_at, "2027-01-05T08:00:00.000Z");
+
+  // east of Greenwich the same rule holds
+  const tokyo = await post(db, u, { title: "Holiday", starts_at: "2027-01-20", all_day: true, timezone: "Asia/Tokyo" });
+  assert.deepEqual([tokyo.body.event.starts_at, A.eventDayKey(tokyo.body.event)], ["2027-01-19T15:00:00.000Z", "2027-01-20"]);
+  // unchanged: with no zone a bare date is that date's UTC midnight (as Google sync stores an all-day event), and an impossible date is refused
+  const floating = await post(db, u, { title: "No zone", starts_at: "2027-01-26", all_day: true });
+  assert.deepEqual([floating.body.event.starts_at, A.eventDayKey(floating.body.event)], ["2027-01-26T00:00:00.000Z", "2027-01-26"]);
+  assert.equal((await runTool("create_reminder", { title: "No zone", due_at: "2027-01-26" }, { db, user: u, timeZone: null })).data.due_at, "2027-01-26T00:00:00.000Z");
+  assert.equal((await post(db, u, { title: "Never", starts_at: "2027-02-30", all_day: true, timezone: LA })).status, 400);
 });
 
 test("a weekly 9 am New York event stays 9 am across both 2027 clock changes, and so does its reminder", async (t) => {

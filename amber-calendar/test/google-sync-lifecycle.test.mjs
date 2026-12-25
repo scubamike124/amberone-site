@@ -2,6 +2,8 @@
 // deleted, moved or rescheduled, when Google refuses a token, and what sync must never touch. No real account is used.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { addUser, call, newDb, req } from "./helpers.mjs";
 import * as oauth from "../functions/api/google-calendar-oauth.js";
 import * as sync from "../functions/api/calendar-sync.js";
@@ -142,6 +144,57 @@ test("sync only removes what it can be sure of", async (t) => {
   assert.equal(db.rows("SELECT title FROM calendar_events WHERE id = ?", mine.body.event.id)[0].title, "Made here");
 });
 
+// An answer with status 200 that is not an events listing is a fault at Google or on the way, not an empty calendar. Read
+// as "Google has no events" it would count as a complete listing, and every copy it did not name would be removed.
+const unreadable = {
+  "is cut off part-way": () => new Response('{"kind":"calendar#events","items":[{"id":"g1","summary":"g1","start":{"dateTime":"2027-01-15T17:0', { status: 200, headers: { "Content-Type": "application/json" } }),
+  "is a gateway page, not JSON": () => new Response("<html><body>502 Bad Gateway</body></html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+  "is an empty object": () => Response.json({}),
+  "is an error object sent with status 200": () => Response.json({ error: { code: 503, message: "Backend Error" } }),
+};
+for (const [what, answer] of Object.entries(unreadable)) {
+  test(`a listing that ${what} is an error: every copy stays and nothing is reported as synced`, async (t) => {
+    const { db, user, tick } = await setup(t);
+    google({ list: () => ({ items: [timed("g1", "2027-01-15T17:00:00Z"), timed("g2", "2027-01-20T17:00:00Z"), timed("g3", "2027-02-01T17:00:00Z")] }) });
+    assert.equal((await doSync(db, user)).body.synced, 3);
+    const before = copies(db, user.id);
+    tick();
+
+    google({ list: answer });
+    const r = await doSync(db, user);
+    assert.deepEqual(copies(db, user.id), before, "all three copies are still there, unchanged");
+    assert.equal(r.status, 502);
+    assert.match(r.body.error, /could not be read\. Nothing was changed/);
+    assert.deepEqual([r.body.ok, r.body.synced, r.body.removed], [undefined, undefined, undefined], "not a success answer");
+    assert.equal(db.rows("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'calendar.sync'")[0].n, 1, "only the first, good sync is on record");
+    assert.equal(linkStatus(db), "ACTIVE", "a bad answer is not a refused link");
+
+    // the next good answer is applied as usual: a real empty listing still means the events are gone
+    tick();
+    google({ list: () => ({ items: [] }) });
+    const good = await doSync(db, user);
+    assert.deepEqual([good.status, good.body.removed], [200, 3]);
+  });
+}
+
+test("a second page that is cut off stops the sync: the first page is not applied and nothing is removed", async (t) => {
+  const { db, user, tick } = await setup(t);
+  google({ list: () => ({ items: [timed("g1", "2027-01-15T17:00:00Z"), timed("g2", "2027-01-20T17:00:00Z"), timed("g3", "2027-02-01T17:00:00Z")] }) });
+  await doSync(db, user);
+  const before = copies(db, user.id);
+  tick();
+
+  // page 1 is fine (g1, renamed in Google) and says there is more; the answer for page 2 breaks off
+  const calls = google({
+    list: (c, n) => (n === 0 ? { items: [timed("g1", "2027-01-15T17:00:00Z", "Renamed in Google")], nextPageToken: "p2" } : new Response('{"items":[{"id":"g2","summary":"g2","start":{"dateTi', { status: 200 })),
+  });
+  const r = await doSync(db, user);
+  assert.deepEqual(calls.filter((c) => c.path.endsWith("/events")).map((c) => c.search.get("pageToken")), [null, "p2"], "both pages were asked for");
+  assert.deepEqual(copies(db, user.id), before, "g2 and g3 were on the page that could not be read, and g1 keeps its old title");
+  assert.equal(r.status, 502);
+  assert.match(r.body.error, /could not be read\. Nothing was changed/);
+});
+
 test("events imported under an earlier Google link are kept when the customer links again", async (t) => {
   const { db, user, tick } = await setup(t);
   google({ list: () => ({ items: [timed("work1", "2027-01-15T17:00:00Z"), timed("work2", "2027-01-22T17:00:00Z")] }) });
@@ -244,6 +297,75 @@ test("when Google access is gone the link asks to be reconnected, says so plainl
     assert.equal(calls.some((c) => c.host === "oauth2.googleapis.com"), false);
     assert.equal(linkStatus(db), "needs_reconnect");
   }
+});
+
+/**
+ * The app page's own script, run for one view against a stand-in for the browser: elements are made on demand with the
+ * `hidden` state the markup gives them, and what the page fetches is answered by the real handlers for this customer.
+ * `settled()` resolves once the page has finished every request it started.
+ */
+async function openApp(db, user, view) {
+  const html = readFileSync(new URL("../public/app.html", import.meta.url), "utf8");
+  const elements = new Map();
+  const make = (id) => ({ id, hidden: new RegExp(`id="${id}"[^>]*\\shidden`).test(html), textContent: "", className: "", value: "", dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, appendChild() {}, querySelectorAll: () => [] });
+  const $ = (id) => elements.get(id) || elements.set(id, make(id)).get(id);
+  const handlers = { "/api/calendar-sync": sync.onRequestPost, "/api/connected-services": services.onRequestGet };
+  let pending = 0;
+  const page = {
+    location: { pathname: "/app", search: `?view=${view}` },
+    document: { hidden: false, getElementById: $, querySelectorAll: () => [], createElement: () => make(""), addEventListener() {} },
+    setInterval: () => 0, // the once-a-minute count refresh is not part of this
+    URLSearchParams,
+    Intl,
+    Date,
+    async fetch(path, init = {}) {
+      pending += 1;
+      try {
+        const route = String(path).split("?")[0];
+        if (route === "/api/auth/me") return { ok: true, status: 200, json: async () => ({ user: { id: user.id, email: user.email } }) };
+        if (route === "/api/notifications") return { ok: true, status: 200, json: async () => ({ notifications: [], unreadCount: 0 }) };
+        const r = await call(handlers[route], db, req(path, { method: init.method || "GET", cookie: user.cookie, body: init.body ? JSON.parse(init.body) : undefined }), ENV);
+        return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body };
+      } finally {
+        pending -= 1;
+      }
+    },
+  };
+  page.window = page;
+  vm.createContext(page);
+  vm.runInContext(readFileSync(new URL("../public/assets/app.js", import.meta.url), "utf8"), page);
+  const settled = async () => {
+    do await new Promise((done) => setImmediate(done));
+    while (pending);
+  };
+  await vm.runInContext(/<script>([\s\S]*?)<\/script>/.exec(html)[1], page);
+  await settled();
+  return { $, settled };
+}
+
+test("after a failed sync the Google Calendar tab shows the link as it now is: an error stays an error, a refused link offers Connect again", async (t) => {
+  const { db, user, tick } = await setup(t);
+  google();
+  const { $, settled } = await openApp(db, user, "connections");
+  const panel = () => [$("gcal-status").textContent, $("gcal-connect").hidden, $("gcal-sync").hidden, $("gcal-disconnect").hidden];
+  const pressSync = async () => {
+    await $("gcal-sync").onclick();
+    await settled();
+    return [$("banner").className, $("banner").textContent];
+  };
+  assert.deepEqual(panel(), ["Connected.", true, false, false]);
+
+  // an answer from Google that cannot be read is shown as the error it is, and the link itself is still good
+  google({ list: () => new Response("<html><body>502 Bad Gateway</body></html>", { status: 200 }) });
+  assert.deepEqual(await pressSync(), ["banner is-on err", "Google Calendar returned an answer that could not be read. Nothing was changed; try again."]);
+  assert.deepEqual(panel(), ["Connected.", true, false, false]);
+
+  // the customer withdrew access at Google: without a reload the tab stops saying "Connected." and offers Connect again
+  tick();
+  google({ list: () => refused(), token: () => Response.json({ error: "invalid_grant" }, { status: 400 }) });
+  assert.deepEqual(await pressSync(), ["banner is-on err", "Google access was revoked or expired. Reconnect Google Calendar."]);
+  assert.deepEqual(panel(), ["Google asked us to reconnect. Connect again to resume syncing.", false, true, false], "Connect is shown, Sync now is gone, Disconnect stays");
+  assert.equal($("gcal-sync").disabled, false);
 });
 
 test("sync is one way: nothing made or changed here is sent to Google, and Google's version of a copy wins", async (t) => {

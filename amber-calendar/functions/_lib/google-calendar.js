@@ -171,13 +171,20 @@ export async function listGoogleCalendarEvents(accessToken, { timeMin, timeMax }
     url.searchParams.set("maxResults", "250");
     if (pageToken) url.searchParams.set("pageToken", pageToken);
     const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const err = new Error(data.error?.message || `Google Calendar list failed (${res.status})`);
+      const err = new Error(data?.error?.message || `Google Calendar list failed (${res.status})`);
       err.status = res.status;
       throw err;
     }
-    if (Array.isArray(data.items)) items.push(...data.items);
+    // A 200 whose body is not an events listing (cut off, a gateway page, an error object) is a fault, not an empty
+    // calendar: sync must stop here rather than treat everything it did not see as deleted in Google.
+    if (!data || !Array.isArray(data.items)) {
+      const err = new Error("Google Calendar returned an answer that could not be read. Nothing was changed; try again.");
+      err.status = 502;
+      throw err;
+    }
+    items.push(...data.items);
     pageToken = data.nextPageToken || null;
     if (!pageToken) break;
   }

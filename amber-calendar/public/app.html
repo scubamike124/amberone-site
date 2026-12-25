@@ -420,6 +420,7 @@
         const { res, data } = await A.api("/api/calendar-sync", { method: "POST", body: "{}" });
         A.showBanner(banner, res.ok ? `Synced ${data.synced || 0} event(s)${data.removed ? `, removed ${data.removed}` : ""}.` : data.error || "Sync failed", res.ok ? "ok" : "err");
         $("gcal-sync").disabled = false;
+        if (!res.ok) loadConn(); // a refused link now reads "reconnect" and offers Connect, without a reload
       };
       $("gcal-disconnect").onclick = async () => {
         if (!conn || !confirm("Disconnect Google Calendar? Events already imported stay in your calendar.")) return;

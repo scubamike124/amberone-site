@@ -10,7 +10,7 @@
  * Uses the existing OPENAI_API_KEY configuration; no key means a clear "not configured" reply, never a fake one.
  */
 import { ensureSchema, getUserFromRequest, json, nowIso, randomToken, readJson, uid, writeAudit } from "../_lib/core.js";
-import { HttpError, createEvent, deleteEvent, listEvents, loadEvent, toIsoInstant, updateEvent } from "../_lib/events.js";
+import { HttpError, createEvent, deleteEvent, listEvents, loadEvent, localMidnight, toIsoInstant, updateEvent } from "../_lib/events.js";
 import { isValidTimeZone } from "../_lib/recurrence.js";
 
 /*
@@ -210,7 +210,7 @@ export async function runTool(name, args, { db, user, timeZone = null }) {
     case "create_reminder": {
       let dueIso = null;
       try {
-        dueIso = args.title && args.due_at ? toIsoInstant(args.due_at, "due_at", { timeZone: zone }) : null;
+        dueIso = args.title && args.due_at ? toIsoInstant(localMidnight(args.due_at, zone), "due_at", { timeZone: zone }) : null;
       } catch {
         dueIso = null;
       }

@@ -63,6 +63,11 @@ export function toIsoInstant(value, field = "timestamp", { timeZone = null } = {
   return iso;
 }
 
+/** A bare date on an event that has a zone means that date's midnight on the event's own clock, not UTC midnight. */
+export function localMidnight(value, timeZone) {
+  return isValidTimeZone(timeZone) && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? `${value.trim()}T00:00:00` : value;
+}
+
 /** Like toIsoInstant, but empty means "none" (null). */
 function optionalIsoInstant(value, field, opts) {
   return value === undefined || value === null || value === "" ? null : toIsoInstant(value, field, opts);
@@ -269,8 +274,8 @@ export async function createEvent(db, user, body) {
   const location = textField(body.location, "location", MAX_LOCATION_LENGTH);
   // Everything is validated before the first write: a rejected request must leave nothing behind.
   const timezone = normalizeTimezone(body.timezone);
-  const startIso = toIsoInstant(startsAt, "starts_at", { timeZone: timezone });
-  const endIso = optionalIsoInstant(body.ends_at || body.endsAt, "ends_at", { timeZone: timezone });
+  const startIso = toIsoInstant(localMidnight(startsAt, timezone), "starts_at", { timeZone: timezone });
+  const endIso = optionalIsoInstant(localMidnight(body.ends_at || body.endsAt, timezone), "ends_at", { timeZone: timezone });
   checkOrder(startIso, endIso);
   const remindMinutes = parseRemindMinutes("remind_minutes" in body ? body.remind_minutes : body.remindMinutes) ?? null;
   const recurrence = normalizeRecurrence(body.recurrence);
@@ -347,14 +352,14 @@ export async function updateEvent(db, user, body) {
   // A migrated row whose time could not be read has a NULL start. Editing anything else must still work (so the owner
   // can rename it or clear its reminder); the start stays NULL until a real one is supplied.
   const startsRaw = body.starts_at || body.startsAt;
-  const startsAt = startsRaw ? toIsoInstant(startsRaw, "starts_at", { timeZone: timezone }) : keepStored(existing.starts_at, null);
+  const startsAt = startsRaw ? toIsoInstant(localMidnight(startsRaw, timezone), "starts_at", { timeZone: timezone }) : keepStored(existing.starts_at, null);
   const endsRaw = body.ends_at !== undefined ? body.ends_at : body.endsAt !== undefined ? body.endsAt : undefined;
   const recurrence = body.recurrence !== undefined ? normalizeRecurrence(body.recurrence) : existing.recurrence;
   const remindRaw = "remind_minutes" in body ? body.remind_minutes : "remindMinutes" in body ? body.remindMinutes : undefined;
   const parsedRemind = parseRemindMinutes(remindRaw);
   const remindMinutes = parsedRemind === undefined ? existing.remind_minutes : parsedRemind;
   const untilIso = !recurrence ? null : body.recurrence_until !== undefined ? strictUntil(body.recurrence_until, timezone) : existing.recurrence_until;
-  let nextEnd = endsRaw !== undefined ? optionalIsoInstant(endsRaw, "ends_at", { timeZone: timezone }) : keepStored(existing.ends_at, null);
+  let nextEnd = endsRaw !== undefined ? optionalIsoInstant(localMidnight(endsRaw, timezone), "ends_at", { timeZone: timezone }) : keepStored(existing.ends_at, null);
   // Moving the start without naming a new end keeps the event's length (otherwise the old end could fall before the new start).
   if (startsRaw && endsRaw === undefined && nextEnd) {
     const oldStart = Date.parse(existing.starts_at);
