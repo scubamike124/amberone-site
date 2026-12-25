@@ -203,6 +203,8 @@
     let lastNotice = null;
     async function refreshBadge(announce) {
       const { res, data } = await A.api("/api/notifications?unread=1&limit=1");
+      // the session ended while the page was open (30 days, or signed out elsewhere): back to the sign-in page, then here again
+      if (res.status === 401) return A.requireAuth();
       if (!res.ok) return;
       const count = data.unreadCount || 0, newest = (data.notifications || [])[0];
       $("notif-badge").textContent = String(count); $("notif-badge").hidden = count === 0;

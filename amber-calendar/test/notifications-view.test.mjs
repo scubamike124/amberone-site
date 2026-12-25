@@ -81,6 +81,7 @@ test("the app has a Notifications view with an unread count, fed by /api/notific
   assert.match(html, /A\.api\("\/api\/notifications\?unread=1&limit=1"\)/);
   assert.match(html, /rows\.map\(\(n\) => A\.notificationItemHtml\(n\)\)/, "rows are built by the escaping helper");
   assert.match(html, /action: "read_all"/);
+  assert.match(html, /if \(res\.status === 401\) return A\.requireAuth\(\);/, "a session that ended while the page was open leads back to the sign-in page");
   const css = readFileSync(new URL("../public/assets/styles.css", import.meta.url), "utf8");
   for (const rule of [".badge {", ".list-item.is-unread", ".list-item.is-read"]) assert.ok(css.includes(rule), `${rule} is styled`);
 });
