@@ -210,7 +210,9 @@
       if (newest) lastNotice = newest.id;
     }
     refreshBadge(false);
-    setInterval(() => refreshBadge(true), 60000);
+    // once a minute, and only while the page is actually in view: a tab left open in the background asks for nothing
+    setInterval(() => { if (!document.hidden) refreshBadge(true); }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshBadge(true); });
     if (view === "notifications") {
       async function loadNotifications() {
         const { res, data } = await A.api("/api/notifications");
@@ -346,6 +348,8 @@
         $("reminder-list").querySelectorAll("[data-done]").forEach((b) => b.onclick = async () => { await A.api("/api/reminders", { method: "PATCH", body: JSON.stringify({ id: b.dataset.done, complete: true }) }); loadReminders(); });
         $("reminder-list").querySelectorAll("[data-rdel]").forEach((b) => b.onclick = async () => { await A.api(`/api/reminders?id=${encodeURIComponent(b.dataset.rdel)}`, { method: "DELETE" }); loadReminders(); });
         if (window.VeltplanNative) window.VeltplanNative.sync();
+        // opening this view delivers anything already due (as before): show it and count it straight away
+        if ((data.dispatched || []).length) refreshBadge(true);
       }
       $("reminder-form").onsubmit = async (e) => {
         e.preventDefault();
