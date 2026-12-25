@@ -85,3 +85,16 @@ test("the app has a Notifications view with an unread count, fed by /api/notific
   const css = readFileSync(new URL("../public/assets/styles.css", import.meta.url), "utf8");
   for (const rule of [".badge {", ".list-item.is-unread", ".list-item.is-read"]) assert.ok(css.includes(rule), `${rule} is styled`);
 });
+
+test("what the pages mark hidden is not displayed, whatever class it carries", () => {
+  // .btn and .badge set display, which beats the browser's own rule for the hidden attribute: without this rule the
+  // unread count showed "0", and Cancel, Sync now and Disconnect were on screen when they should not be.
+  const css = readFileSync(new URL("../public/assets/calendar.css", import.meta.url), "utf8");
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  for (const page of ["app.html", "index.html", "login.html", "signup.html", "forgot-password.html", "reset-password.html"]) {
+    const html = readFileSync(new URL(`../public/${page}`, import.meta.url), "utf8");
+    if (/\shidden[\s>]/.test(html) || /\.hidden = /.test(html)) assert.match(html, /href="\/assets\/calendar\.css"/, `${page} uses hidden, so it loads the rule`);
+  }
+  const app = readFileSync(new URL("../public/app.html", import.meta.url), "utf8");
+  for (const id of ["cancel-edit", "gcal-disconnect", "notif-badge"]) assert.match(app, new RegExp(`id="${id}"[^>]*\\shidden`), `${id} starts hidden`);
+});

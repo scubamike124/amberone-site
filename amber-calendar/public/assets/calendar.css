@@ -12,9 +12,14 @@ body {
     linear-gradient(180deg, #eef1ee 0%, #e4e8e4 42%, #dbe0dc 100%);
   background-attachment: fixed;
 }
+/* The pages hide things with the hidden attribute (Cancel, Sync now, Disconnect, the unread count). A class that sets
+   display (.btn, .badge) would otherwise win over it and the element would stay on screen. */
+[hidden] { display: none !important; }
 .cal-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0 0 1rem; }
 .cal-tabs a { padding: 0.45rem 0.9rem; border-radius: 999px; border: 1px solid var(--line-strong); font-weight: 500; font-size: 0.92rem; }
 .cal-tabs a.is-on { background: var(--amber); border-color: var(--amber); color: #fff; }
+.cal-tabs .badge { color: #fff; }
+.cal-tabs a.is-on .badge { background: #fff; color: var(--amber-deep); }
 .cal-toolbar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .cal-toolbar h2 { margin: 0 auto 0 0.25rem; font-size: 1.25rem; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line-strong); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; }
