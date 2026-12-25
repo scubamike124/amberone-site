@@ -203,7 +203,7 @@ test("one customer can never read or change another's events, reminders, notices
   await call(notifications.onRequestPost, db, req("/api/notifications", { method: "POST", cookie: b.cookie, body: { action: "read_all" } }));
   db.exec(`INSERT INTO talk_delete_confirmations (id,user_id,event_id,title,expires_at,created_at) VALUES ('${uid("tdc")}','${a.id}','${priv.id}','A private','${inDays(1)}','${ts}')`);
   const confirmId = db.rows("SELECT id FROM talk_delete_confirmations")[0].id;
-  const stolen = await call(talk.onRequestPost, db, req("/api/talk", { method: "POST", cookie: b.cookie, body: { confirm_delete_id: confirmId } }), { OPENAI_API_KEY: "sk-test" });
+  const stolen = await call(talk.onRequestPost, db, req("/api/talk", { method: "POST", cookie: b.cookie, body: { confirm_delete_id: confirmId } }), { OPENAI_API_KEY: "test-key-not-real" });
   assert.notEqual(stolen.status, 200, "another customer's delete confirmation cannot be used");
 
   assert.equal(snapshot(db, a.id), before, "nothing of A's changed");
