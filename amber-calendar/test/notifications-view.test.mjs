@@ -82,6 +82,10 @@ test("the app has a Notifications view with an unread count, fed by /api/notific
   assert.match(html, /rows\.map\(\(n\) => A\.notificationItemHtml\(n\)\)/, "rows are built by the escaping helper");
   assert.match(html, /action: "read_all"/);
   assert.match(html, /if \(res\.status === 401\) return A\.requireAuth\(\);/, "a session that ended while the page was open leads back to the sign-in page");
+  // ... except after the customer deleted the account: the "Account deleted" message (with its note about Google) must stay
+  assert.match(html, /if \(badgeOff\) return;/);
+  assert.ok(html.indexOf("badgeOff = true;") > 0 && html.indexOf("badgeOff = true;") < html.indexOf('A.api("/api/account", { method: "POST"'), "the refresh is switched off before the deletion request is sent");
+  assert.match(html, /if \(!res\.ok\) \{ delBtn\.disabled = false; badgeOff = false;/, "and back on if the deletion was refused");
   const css = readFileSync(new URL("../public/assets/styles.css", import.meta.url), "utf8");
   for (const rule of [".badge {", ".list-item.is-unread", ".list-item.is-read"]) assert.ok(css.includes(rule), `${rule} is styled`);
 });

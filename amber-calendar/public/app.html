@@ -184,7 +184,7 @@
     const user = await A.requireAuth();
     if (!user) return;
     $("who").textContent = user.name || user.email;
-    $("logout").onclick = (e) => { e.preventDefault(); A.logout(); };
+    $("logout").onclick = (e) => { e.preventDefault(); badgeOff = true; A.logout(); };
     const banner = $("banner");
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const view = ["calendar", "reminders", "notifications", "family", "connections", "account"].includes(A.qs("view")) ? A.qs("view") : "calendar";
@@ -200,8 +200,9 @@
     const fmtTime = (e) => e.all_day ? "All day" : new Date(e.starts_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
     /* ---------- notifications: the count on every view, and a reminder that comes due while the app is open ---------- */
-    let lastNotice = null;
+    let lastNotice = null, badgeOff = false; // badgeOff: signing out or deleting the account, so there is nothing more to ask for
     async function refreshBadge(announce) {
+      if (badgeOff) return;
       const { res, data } = await A.api("/api/notifications?unread=1&limit=1");
       // the session ended while the page was open (30 days, or signed out elsewhere): back to the sign-in page, then here again
       if (res.status === 401) return A.requireAuth();
@@ -441,9 +442,9 @@
       delForm.onsubmit = async (e) => {
         e.preventDefault();
         if ($("del_confirm").value.trim() !== "DELETE") return;
-        delBtn.disabled = true;
+        delBtn.disabled = true; badgeOff = true; // the "Account deleted" message must stay on screen, not give way to the sign-in page
         const { res, data } = await A.api("/api/account", { method: "POST", body: JSON.stringify({ password: $("del_password").value, confirm: "DELETE" }) });
-        if (!res.ok) { delBtn.disabled = false; return A.showBanner(banner, data.error || "Could not delete your account.", "err"); }
+        if (!res.ok) { delBtn.disabled = false; badgeOff = false; return A.showBanner(banner, data.error || "Could not delete your account.", "err"); }
         if (window.VeltplanNative) await window.VeltplanNative.clear();
         const notes = [];
         if (data.google && data.google.failed) notes.push("We could not confirm that Google access was revoked. You can remove Veltplan at myaccount.google.com/permissions.");
