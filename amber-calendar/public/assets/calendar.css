@@ -34,6 +34,9 @@ body {
 .cal-more { color: var(--sand-mute); font-size: 0.72rem; margin-top: 2px; display: block; }
 .cal-split { display: grid; gap: 1.25rem; grid-template-columns: 1fr; }
 @media (min-width: 900px) { .cal-split { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); } }
+/* A date-time field needs about 15rem. On a phone the reminder form's three columns become one, so the page is never
+   wider than the screen (the event form's rows wrap by themselves: see their grid in app.html). */
+@media (max-width: 640px) { #reminder-form { grid-template-columns: minmax(0, 1fr) !important; } }
 @media (max-width: 600px) { .cal-day { min-height: 3.6rem; } .cal-chip { font-size: 0; height: 6px; padding: 0; margin-top: 3px; } }
 .talk-dock { position: fixed; right: 1rem; bottom: 1rem; z-index: 30; }
 .nav-brand { display: inline-flex; align-items: center; gap: 0.5rem; }

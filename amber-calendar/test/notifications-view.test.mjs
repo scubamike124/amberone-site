@@ -85,6 +85,17 @@ test("the app has a Notifications view with an unread count, fed by /api/notific
   for (const rule of [".badge {", ".list-item.is-unread", ".list-item.is-read"]) assert.ok(css.includes(rule), `${rule} is styled`);
 });
 
+test("the event and reminder forms are laid out to fit their panel and a phone screen", () => {
+  // Two date-time fields side by side need about 30rem; the panel beside the month grid and every phone are narrower, so
+  // the Ends field was cut off and the page was wider than the screen. Measured in headless Chrome at eight widths.
+  const app = readFileSync(new URL("../public/app.html", import.meta.url), "utf8");
+  assert.match(app, /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,15rem\),1fr\)\)">\s*<div><label class="label" for="starts_at">/, "Starts and Ends wrap onto two lines when there is no room for both");
+  assert.match(app, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)">\s*<div><label class="label" for="recurrence">/, "the four choices keep two columns that can shrink");
+  assert.equal(/grid-template-columns:1fr 1fr/.test(app), false, "no row is left that cannot shrink below its widest field");
+  const css = readFileSync(new URL("../public/assets/calendar.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 640px\) \{ #reminder-form \{ grid-template-columns: minmax\(0, 1fr\) !important; \} \}/);
+});
+
 test("what the pages mark hidden is not displayed, whatever class it carries", () => {
   // .btn and .badge set display, which beats the browser's own rule for the hidden attribute: without this rule the
   // unread count showed "0", and Cancel, Sync now and Disconnect were on screen when they should not be.

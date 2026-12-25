@@ -61,7 +61,7 @@
               <input type="hidden" id="event_id" />
               <label class="label" for="title">Title</label>
               <input class="field" id="title" required placeholder="Dentist appointment" />
-              <div style="display:grid;gap:0.6rem;grid-template-columns:1fr 1fr">
+              <div style="display:grid;gap:0 0.6rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))">
                 <div><label class="label" for="starts_at">Starts</label><input class="field" id="starts_at" type="datetime-local" required /></div>
                 <div><label class="label" for="ends_at">Ends</label><input class="field" id="ends_at" type="datetime-local" /></div>
               </div>
@@ -71,7 +71,7 @@
               <input class="field" id="description" />
               <label class="label" for="people">People (comma-separated)</label>
               <input class="field" id="people" placeholder="Alex, Jordan" />
-              <div style="display:grid;gap:0.6rem;grid-template-columns:1fr 1fr">
+              <div style="display:grid;gap:0.6rem;grid-template-columns:repeat(2,minmax(0,1fr))">
                 <div><label class="label" for="recurrence">Repeat</label>
                   <select class="field" id="recurrence"><option value="none">Does not repeat</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>
                 <div><label class="label" for="recurrence_until">Repeat until</label><input class="field" id="recurrence_until" type="date" /></div>
