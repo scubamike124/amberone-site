@@ -6,6 +6,7 @@ import {
   json,
   normalizeEmail,
   nowIso,
+  readJson,
   uid,
   writeAudit,
 } from "../_lib/core.js";
@@ -30,7 +31,7 @@ export async function onRequest(context) {
   const db = env.DB;
 
   if (method === "POST") {
-    const body = await request.json().catch(() => ({}));
+    const body = await readJson(request);
     const name = String(body.name || "My Team").trim().slice(0, 120) || "My Team";
     const id = uid("team");
     const now = nowIso();
@@ -86,7 +87,7 @@ export async function onRequest(context) {
   }
 
   if (method === "PATCH") {
-    const body = await request.json().catch(() => ({}));
+    const body = await readJson(request);
 
     if (body.action === "invite") {
       const owner = await db
@@ -184,9 +185,17 @@ export async function onRequest(context) {
 
   if (method === "DELETE") {
     const id = url.searchParams.get("id");
-    const removed = await db.prepare("DELETE FROM teams WHERE id = ? AND owner_user_id = ?").bind(id, user.id).run();
     // Not the owner (or no such family): report it, and leave no audit row claiming a deletion that did not happen.
-    if (removed?.meta?.changes !== 1) return json({ error: "Not found" }, 404);
+    const owned = await db.prepare("SELECT 1 AS ok FROM teams WHERE id = ? AND owner_user_id = ?").bind(id, user.id).first();
+    if (!owned) return json({ error: "Not found" }, 404);
+    // Events shared with the family become private to their owners, as when a member leaves. Left as they were they
+    // would point at a family that is gone, and every later edit would be refused ("Not a member of that team").
+    const statements = [
+      db.prepare("UPDATE calendar_events SET visibility = 'private', team_id = NULL, updated_at = ? WHERE team_id = ?").bind(nowIso(), id),
+      db.prepare("DELETE FROM teams WHERE id = ? AND owner_user_id = ?").bind(id, user.id),
+    ];
+    if (typeof db.batch === "function") await db.batch(statements);
+    else for (const statement of statements) await statement.run();
     await writeAudit(db, { userId: user.id, action: "team.delete", resourceType: "team", resourceId: id });
     return json({ deleted: true });
   }

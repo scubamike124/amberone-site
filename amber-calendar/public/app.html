@@ -263,7 +263,7 @@
         allEvents = data.events || [];
         renderNeedsDate(data.needs_date || []);
         byDay = new Map();
-        for (const e of allEvents) { const k = dayKey(new Date(e.starts_at)); (byDay.get(k) || byDay.set(k, []).get(k)).push(e); }
+        for (const e of allEvents) { const k = A.eventDayKey(e); (byDay.get(k) || byDay.set(k, []).get(k)).push(e); }
         renderGrid(); renderDay();
         if (window.VeltplanNative) window.VeltplanNative.sync();
       }

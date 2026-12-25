@@ -45,6 +45,18 @@ window.AmberCalendar = {
     }
     return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
   },
+  /**
+   * The calendar day (YYYY-MM-DD) an event is shown on. A timed event: the day its start falls on for the person looking.
+   * An all-day event is a date, not an instant: the date in the event's own timezone, or UTC when it has none (a Google
+   * all-day event is stored as that date's UTC midnight, which is still the day before anywhere west of Greenwich).
+   */
+  eventDayKey(event) {
+    if (event && event.all_day) return this.dateInZone(event.starts_at, event.timezone);
+    const d = new Date(event && event.starts_at);
+    if (!event || !event.starts_at || isNaN(d)) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  },
   async requireAuth() {
     const { res, data } = await this.api("/api/auth/me");
     if (!res.ok || !data.user) {

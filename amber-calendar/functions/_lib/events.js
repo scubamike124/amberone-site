@@ -108,6 +108,13 @@ function titleField(value) {
   return title;
 }
 
+/** A repeating event cannot stop repeating before its first occurrence: such a series has no occurrence and is never listed. */
+function checkUntil(startIso, untilIso) {
+  const s = Date.parse(startIso);
+  const u = Date.parse(untilIso);
+  if (Number.isFinite(s) && Number.isFinite(u) && u < s) throw new HttpError(400, "recurrence_until must not be before starts_at");
+}
+
 /** An event cannot end before it starts (equal is fine). Compared only when both are readable instants. */
 function checkOrder(startIso, endIso) {
   const s = Date.parse(startIso);
@@ -268,6 +275,7 @@ export async function createEvent(db, user, body) {
   const remindMinutes = parseRemindMinutes("remind_minutes" in body ? body.remind_minutes : body.remindMinutes) ?? null;
   const recurrence = normalizeRecurrence(body.recurrence);
   const untilIso = strictUntil(body.recurrence_until ?? body.recurrenceUntil, timezone);
+  if (recurrence) checkUntil(startIso, untilIso);
 
   const visibility = body.visibility === "shared" ? "shared" : "private";
   const teamId = visibility === "shared" ? await resolveShareTeam(db, user, body.team_id || body.teamId || null) : null;
@@ -356,6 +364,8 @@ export async function updateEvent(db, user, body) {
   }
   // Only when the request touches the start or the end: a legacy row whose stored times are already inverted can still be renamed.
   if (startsRaw || endsRaw !== undefined) checkOrder(startsAt, nextEnd);
+  // Likewise only when the request touches the start or the repeat: an untouched legacy row can still be renamed.
+  if (recurrence && (startsRaw || body.recurrence !== undefined || body.recurrence_until !== undefined)) checkUntil(startsAt, untilIso);
   const next = {
     title: body.title !== undefined ? requiredTitle(body.title) : existing.title,
     description: body.description !== undefined ? textField(body.description, "description", MAX_DESCRIPTION_LENGTH) : existing.description,
@@ -403,8 +413,14 @@ export async function deleteEvent(db, user, id, { via = null } = {}) {
   if (!id) throw new HttpError(400, "id query parameter required");
   const existing = await loadEvent(db, id);
   if (!existing || existing.user_id !== user.id) throw new HttpError(404, "Event not found");
-  await db.prepare("DELETE FROM calendar_events WHERE id = ? AND user_id = ?").bind(id, user.id).run();
-  await db.prepare("DELETE FROM reminders WHERE calendar_event_id = ? AND user_id = ? AND status = 'pending'").bind(id, user.id).run();
+  // The pending reminder goes first: deleting the event clears reminders.calendar_event_id (ON DELETE SET NULL), after
+  // which the reminder could no longer be found and would still fire for an event that is gone.
+  const statements = [
+    db.prepare("DELETE FROM reminders WHERE calendar_event_id = ? AND user_id = ? AND status = 'pending'").bind(id, user.id),
+    db.prepare("DELETE FROM calendar_events WHERE id = ? AND user_id = ?").bind(id, user.id),
+  ];
+  if (typeof db.batch === "function") await db.batch(statements);
+  else for (const statement of statements) await statement.run();
   await writeAudit(db, { userId: user.id, action: "calendar_event.delete", resourceType: "calendar_event", resourceId: id, meta: via ? { via } : null });
   return { ok: true };
 }
