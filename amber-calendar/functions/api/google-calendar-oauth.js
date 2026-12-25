@@ -118,6 +118,9 @@ export async function onRequestGet(context) {
       expiry: Date.now() + Number(tokens.expires_in || 3600) * 1000,
       google_email: email,
       native: true,
+      // When this consent was given. Sync only tidies up copies it has seen since then, so events imported from an
+      // earlier link (possibly another Google account) are left alone.
+      linked_at: nowIso(),
     });
     const ts = nowIso();
     const connection = await db

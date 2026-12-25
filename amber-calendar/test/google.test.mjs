@@ -138,8 +138,8 @@ test("sync: imports Google events (paginated), updates on re-sync, removes cance
   assert.equal(db.rows("SELECT all_day FROM calendar_events WHERE external_id = 'g2'")[0].all_day, 1);
   assert.equal(db.rows("SELECT * FROM calendar_events WHERE user_id = ?", other.id).length, 0);
 
-  // re-sync: g1 renamed, g3 cancelled in Google
-  mockGoogle({ events: [{ id: "g1", summary: "Soccer practice", start: { dateTime: "2027-02-01T17:00:00Z" } }, { id: "g3", status: "cancelled" }] });
+  // re-sync: g1 renamed, g3 cancelled in Google (g2 is unchanged, so Google still lists it)
+  mockGoogle({ events: [{ id: "g1", summary: "Soccer practice", start: { dateTime: "2027-02-01T17:00:00Z" } }, page1[1], { id: "g3", status: "cancelled" }] });
   const r2 = await call(sync.onRequestPost, db, req("/api/calendar-sync", { method: "POST", cookie: u.cookie, body: {} }), ENV);
   assert.equal(r2.body.removed, 1);
   const titles = db.rows("SELECT title FROM calendar_events WHERE user_id = ? ORDER BY title", u.id).map((x) => x.title);

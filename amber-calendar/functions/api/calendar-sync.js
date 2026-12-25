@@ -10,6 +10,8 @@ import {
 
 const GOOGLE_CALENDAR_TOOLKIT = "googlecalendar";
 const LIST_EVENTS_TOOL = "GOOGLECALENDAR_EVENTS_LIST";
+const DAY_MS = 86_400_000;
+const RECONNECT_MESSAGE = "Google access was revoked or expired. Reconnect Google Calendar.";
 
 /** Composio tool responses vary by SDK version; find the first array that looks like events. */
 function findEventArray(payload) {
@@ -56,7 +58,7 @@ async function resolveActiveGoogleCalendarAccount(env, db, userId) {
 
   let connection = await db
     .prepare(
-      `SELECT id, composio_connected_account_id, status, metadata_json FROM connected_accounts
+      `SELECT id, composio_connected_account_id, status, metadata_json, created_at FROM connected_accounts
        WHERE user_id = ? AND toolkit = ?
        ORDER BY CASE WHEN lower(status) = 'active' THEN 0 ELSE 1 END, updated_at DESC
        LIMIT 1`,
@@ -98,13 +100,33 @@ export async function onRequestPost(context) {
 
   let events = [];
   let via = "composio";
+  // True only when Google itself returned every page of the window: the one case where "not in the list" means "gone".
+  let listingComplete = false;
 
   const nativeMeta = parseConnectionMeta(connection);
   if (isGoogleCalendarOAuthConfigured(context.env) && (nativeMeta.refresh_token || nativeMeta.access_token)) {
     try {
-      const token = await getGoogleAccessToken(context.env, db, connection);
+      let token = await getGoogleAccessToken(context.env, db, connection);
       if (token?.accessToken) {
-        events = await listGoogleCalendarEvents(token.accessToken, { timeMin, timeMax });
+        let listing;
+        try {
+          listing = await listGoogleCalendarEvents(token.accessToken, { timeMin, timeMax });
+        } catch (err) {
+          // Google can refuse a token that has not expired here (access withdrawn in the Google account). Try once with a
+          // fresh token; if there is none to be had, the link needs the customer, and the UI says so.
+          if (err?.status !== 401) throw err;
+          token = nativeMeta.refresh_token ? await getGoogleAccessToken(context.env, db, connection, { forceRefresh: true }) : null;
+          try {
+            if (!token?.accessToken) throw err;
+            listing = await listGoogleCalendarEvents(token.accessToken, { timeMin, timeMax });
+          } catch (again) {
+            if (again?.status !== 401) throw again;
+            await db.prepare("UPDATE connected_accounts SET status = 'needs_reconnect', updated_at = ? WHERE id = ?").bind(nowIso(), connection.id).run();
+            return json({ error: RECONNECT_MESSAGE }, 401);
+          }
+        }
+        events = listing.items;
+        listingComplete = listing.complete;
         via = "google";
       }
     } catch (err) {
@@ -150,10 +172,12 @@ export async function onRequestPost(context) {
   const ts = nowIso();
   let synced = 0;
   let removed = 0;
+  const listedIds = new Set();
 
   for (const evt of events) {
     const externalId = evt.id || evt.eventId || evt.event_id;
     if (!externalId) continue;
+    listedIds.add(String(externalId));
     if (String(evt.status || "").toLowerCase() === "cancelled") {
       // Removed or declined-and-deleted in Google: remove the local copy (AmberOne left it behind forever).
       const gone = await db
@@ -216,6 +240,30 @@ export async function onRequestPost(context) {
         .run();
     }
     synced += 1;
+  }
+
+  // Copies Google no longer lists: deleted there long enough ago to have left its bin, moved outside the window, or an
+  // occurrence of a repeating event that was rescheduled (its id changes). Left alone they stay on the calendar at a time
+  // that is no longer true. Removed only when Google returned the whole window, only one day inside each end of it (an
+  // all-day event is stored at UTC midnight, up to a day from where Google places it), and only copies this link has
+  // itself seen: an event imported before the current consent may belong to another Google account and is kept.
+  if (via === "google" && listingComplete) {
+    const fromMs = Date.parse(timeMin);
+    const toMs = Date.parse(timeMax);
+    const linkedMs = Date.parse(nativeMeta.linked_at || connection.created_at);
+    if (Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs - fromMs > 2 * DAY_MS && Number.isFinite(linkedMs)) {
+      const local = await db
+        .prepare(
+          "SELECT id, external_id FROM calendar_events WHERE user_id = ? AND starts_at >= ? AND starts_at <= ? AND external_source = ? AND external_id IS NOT NULL AND updated_at >= ?",
+        )
+        .bind(user.id, new Date(fromMs + DAY_MS).toISOString(), new Date(toMs - DAY_MS).toISOString(), GOOGLE_CALENDAR_TOOLKIT, new Date(linkedMs).toISOString())
+        .all();
+      for (const row of local.results || []) {
+        if (listedIds.has(String(row.external_id))) continue;
+        const gone = await db.prepare("DELETE FROM calendar_events WHERE id = ? AND user_id = ? AND external_source = ?").bind(row.id, user.id, GOOGLE_CALENDAR_TOOLKIT).run();
+        removed += Number(gone?.meta?.changes || 0);
+      }
+    }
   }
 
   await db

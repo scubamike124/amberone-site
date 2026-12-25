@@ -115,10 +115,11 @@ export async function sealConnectionMeta(env, meta) {
   return out;
 }
 
-export async function getGoogleAccessToken(env, db, connection) {
+/** `forceRefresh` skips the stored access token even if it has not expired (Google has just refused it). */
+export async function getGoogleAccessToken(env, db, connection, { forceRefresh = false } = {}) {
   const meta = parseConnectionMeta(connection);
   const expiry = Number(meta.expiry || 0);
-  if (meta.access_token && expiry && Date.now() < expiry - 60_000) {
+  if (!forceRefresh && meta.access_token && expiry && Date.now() < expiry - 60_000) {
     return { accessToken: await openToken(env, meta.access_token), meta, connection };
   }
   if (!meta.refresh_token) return null;
@@ -153,7 +154,10 @@ export async function getGoogleAccessToken(env, db, connection) {
   return { accessToken: tokens.access_token, meta: next, connection };
 }
 
-/** Lists events in the window, following nextPageToken (AmberOne read only the first 100) and keeping cancelled ones so sync can remove them. */
+/**
+ * Lists events in the window, following nextPageToken (AmberOne read only the first 100) and keeping cancelled ones so sync
+ * can remove them. Returns `{ items, complete }`; `complete` is false when Google had more pages than `maxPages`.
+ */
 export async function listGoogleCalendarEvents(accessToken, { timeMin, timeMax }, { maxPages = 10 } = {}) {
   const items = [];
   let pageToken = null;
@@ -177,7 +181,7 @@ export async function listGoogleCalendarEvents(accessToken, { timeMin, timeMax }
     pageToken = data.nextPageToken || null;
     if (!pageToken) break;
   }
-  return items;
+  return { items, complete: !pageToken };
 }
 
 export async function googleUserEmail(accessToken) {
