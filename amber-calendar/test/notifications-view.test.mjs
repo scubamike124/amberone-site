@@ -57,8 +57,7 @@ test("a notification row escapes what people wrote, links only inside the site, 
   const row = A.notificationItemHtml({ id: "notif_1", kind: "reminder", title: "Upcoming: Dentist", body: "Main St", href: "/app?view=reminders", read_at: null, created_at: "2027-05-04T14:00:20.000Z" });
   assert.match(row, /^<li class="list-item is-unread">/);
   assert.match(row, /<strong><a href="\/app\?view=reminders">Upcoming: Dentist<\/a><\/strong>/);
-  assert.match(row, /<span class="sub">Main St<\/span>/);
-  assert.ok(row.includes(new Date("2027-05-04T14:00:20.000Z").toLocaleString()), "when it arrived, in the viewer's own time");
+  assert.ok(row.includes(`<span class="sub">Main St · ${new Date("2027-05-04T14:00:20.000Z").toLocaleString()}</span>`), "the note, then when it arrived in the viewer's own time, on one line like the other lists");
   assert.match(row, /data-read="notif_1">Mark read<\/button>/);
 
   const read = A.notificationItemHtml({ id: "notif_2", title: "Shared event: Picnic", body: "2027-05-08T17:00:00.000Z", href: "/app", read_at: "2027-05-04T15:00:00.000Z", created_at: "2027-05-04T14:00:00.000Z" });

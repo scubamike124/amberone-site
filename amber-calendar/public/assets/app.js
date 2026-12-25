@@ -67,7 +67,7 @@ window.AmberCalendar = {
     const local = (iso) => (iso && !isNaN(new Date(iso)) ? new Date(iso).toLocaleString() : "");
     const body = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(n.body || "") ? local(n.body) : n.body || "";
     const title = this.isSafeNext(n.href) ? `<a href="${esc(n.href)}">${esc(n.title)}</a>` : esc(n.title);
-    return `<li class="list-item ${n.read_at ? "is-read" : "is-unread"}"><div class="meta-col"><strong>${title}</strong>${body ? `<span class="sub">${esc(body)}</span>` : ""}<span class="sub">${esc(local(n.created_at))}</span></div>${n.read_at ? "" : `<div class="row-actions"><button class="btn btn-ghost btn-sm" type="button" data-read="${esc(n.id)}">Mark read</button></div>`}</li>`;
+    return `<li class="list-item ${n.read_at ? "is-read" : "is-unread"}"><div class="meta-col"><strong>${title}</strong><span class="sub">${esc([body, local(n.created_at)].filter(Boolean).join(" · "))}</span></div>${n.read_at ? "" : `<div class="row-actions"><button class="btn btn-ghost btn-sm" type="button" data-read="${esc(n.id)}">Mark read</button></div>`}</li>`;
   },
   async requireAuth() {
     const { res, data } = await this.api("/api/auth/me");
