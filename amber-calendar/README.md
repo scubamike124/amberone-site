@@ -31,6 +31,10 @@ npx wrangler d1 execute amber-calendar --local --file=./schema.sql
 npx wrangler pages dev public --d1=DB=amber-calendar --local --binding TOKEN_ENCRYPTION_KEY=any-local-value-16+
 ```
 
+With the local site running on port 8789 (`npm run dev` uses it), `node scripts/journey-local.mjs http://localhost:8789 <cron secret>` takes three throwaway customers
+through accounts and password reset, events, repeats, reminders delivered by the cron endpoint, a family and the Google Calendar
+entry points (its header lists the bindings to start the site with). It calls no outside service and deletes what it creates.
+
 ## Deploy
 
 [docs/DEPLOY.md](docs/DEPLOY.md) is the exact unattended procedure for an authorized Cloudflare token. Offline checks: `npm run preflight`

@@ -28,6 +28,7 @@
     <div class="cal-tabs" id="tabs">
       <a href="/app?view=calendar" data-view="calendar">Calendar</a>
       <a href="/app?view=reminders" data-view="reminders">Reminders</a>
+      <a class="nav-notif" href="/app?view=notifications" data-view="notifications">Notifications<span class="badge" id="notif-badge" hidden>0</span></a>
       <a href="/app?view=family" data-view="family">Family</a>
       <a href="/app?view=connections" data-view="connections">Google Calendar</a>
       <a href="/app?view=account" data-view="account">Account</a>
@@ -99,6 +100,17 @@
           <button class="btn btn-primary" type="submit">Add</button>
         </form>
         <div id="reminder-list"></div>
+      </div>
+    </section>
+
+    <section id="view-notifications" hidden>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem">
+          <h2>Notifications</h2>
+          <button class="btn btn-ghost btn-sm" id="read-all" type="button">Mark all read</button>
+        </div>
+        <p class="lede" style="font-size:0.85rem">Reminders and family updates land here.</p>
+        <div id="notif-list"><p class="empty-state">Loading…</p></div>
       </div>
     </section>
 
@@ -175,7 +187,7 @@
     $("logout").onclick = (e) => { e.preventDefault(); A.logout(); };
     const banner = $("banner");
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    const view = ["calendar", "reminders", "family", "connections", "account"].includes(A.qs("view")) ? A.qs("view") : "calendar";
+    const view = ["calendar", "reminders", "notifications", "family", "connections", "account"].includes(A.qs("view")) ? A.qs("view") : "calendar";
     document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("is-on", a.dataset.view === view));
     $("view-" + view).hidden = false;
     if (A.qs("error")) A.showBanner(banner, "Google Calendar could not be connected: " + A.qs("error").replace(/_/g, " "), "err");
@@ -186,6 +198,37 @@
     const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
     const peopleText = (raw) => { try { const p = typeof raw === "string" ? JSON.parse(raw) : raw; return Array.isArray(p) ? p.map((x) => x.name || x.email || x).join(", ") : ""; } catch { return ""; } };
     const fmtTime = (e) => e.all_day ? "All day" : new Date(e.starts_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+    /* ---------- notifications: the count on every view, and a reminder that comes due while the app is open ---------- */
+    let lastNotice = null;
+    async function refreshBadge(announce) {
+      const { res, data } = await A.api("/api/notifications?unread=1&limit=1");
+      if (!res.ok) return;
+      const count = data.unreadCount || 0, newest = (data.notifications || [])[0];
+      $("notif-badge").textContent = String(count); $("notif-badge").hidden = count === 0;
+      if (announce && newest && newest.id !== lastNotice && newest.kind === "reminder") A.showBanner(banner, "Reminder: " + newest.title, "ok");
+      if (newest) lastNotice = newest.id;
+    }
+    refreshBadge(false);
+    setInterval(() => refreshBadge(true), 60000);
+    if (view === "notifications") {
+      async function loadNotifications() {
+        const { res, data } = await A.api("/api/notifications");
+        if (!res.ok) return A.showBanner(banner, data.error || "Could not load notifications", "err");
+        const rows = data.notifications || [];
+        $("notif-list").innerHTML = rows.length ? `<ul class="list">${rows.map((n) => A.notificationItemHtml(n)).join("")}</ul>` : `<p class="empty-state">No notifications yet.</p>`;
+        $("notif-list").querySelectorAll("[data-read]").forEach((b) => b.onclick = async () => {
+          b.disabled = true;
+          await A.api("/api/notifications", { method: "POST", body: JSON.stringify({ action: "read", id: b.dataset.read }) });
+          loadNotifications(); refreshBadge(false);
+        });
+      }
+      $("read-all").onclick = async () => {
+        await A.api("/api/notifications", { method: "POST", body: JSON.stringify({ action: "read_all" }) });
+        loadNotifications(); refreshBadge(false);
+      };
+      loadNotifications();
+    }
 
     /* ---------- calendar view ---------- */
     if (view === "calendar") {

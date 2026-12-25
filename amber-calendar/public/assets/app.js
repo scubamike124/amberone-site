@@ -57,6 +57,18 @@ window.AmberCalendar = {
     const pad = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   },
+  /**
+   * One row of the notifications list. Titles and text come from people (an event title, a family name), so everything is
+   * escaped; a link is made only for a same-site path. A shared-event notice carries the start as an ISO instant, shown
+   * here as a local date and time.
+   */
+  notificationItemHtml(n) {
+    const esc = this.esc;
+    const local = (iso) => (iso && !isNaN(new Date(iso)) ? new Date(iso).toLocaleString() : "");
+    const body = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(n.body || "") ? local(n.body) : n.body || "";
+    const title = this.isSafeNext(n.href) ? `<a href="${esc(n.href)}">${esc(n.title)}</a>` : esc(n.title);
+    return `<li class="list-item ${n.read_at ? "is-read" : "is-unread"}"><div class="meta-col"><strong>${title}</strong>${body ? `<span class="sub">${esc(body)}</span>` : ""}<span class="sub">${esc(local(n.created_at))}</span></div>${n.read_at ? "" : `<div class="row-actions"><button class="btn btn-ghost btn-sm" type="button" data-read="${esc(n.id)}">Mark read</button></div>`}</li>`;
+  },
   async requireAuth() {
     const { res, data } = await this.api("/api/auth/me");
     if (!res.ok || !data.user) {
