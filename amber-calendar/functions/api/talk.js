@@ -177,7 +177,17 @@ export async function runTool(name, args, { db, user, timeZone = null }) {
       return { data: events.map(compactEvent), summary: `Found ${events.length} events.` };
     }
     case "update_calendar_event": {
-      const { event } = await updateEvent(db, user, { ...pickFields(args, UPDATE_FIELDS), id: String(args.id || ""), _via: "talk" });
+      const fields = pickFields(args, UPDATE_FIELDS);
+      const id = String(args.id || "");
+      // An event with a zone of its own reads an offset-less time in that zone (updateEvent). One without (imported from
+      // AmberOne) would read it as UTC, so here it is read on the customer's clock; the event itself gains no zone.
+      if (zone && id && (fields.starts_at || fields.ends_at)) {
+        const target = await loadEvent(db, id);
+        if (target && target.user_id === user.id && !isValidTimeZone(target.timezone)) {
+          for (const f of ["starts_at", "ends_at"]) if (typeof fields[f] === "string" && fields[f]) fields[f] = toIsoInstant(fields[f], f, { timeZone: zone });
+        }
+      }
+      const { event } = await updateEvent(db, user, { ...fields, id, _via: "talk" });
       return { data: compactEvent(event), summary: `Updated "${event.title}".` };
     }
     case "delete_calendar_event": {

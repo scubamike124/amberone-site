@@ -64,6 +64,35 @@ test("an event the assistant creates without naming a zone takes the customer's,
   assert.deepEqual([tokyo.starts_at, tokyo.timezone], ["2027-03-10T00:00:00.000Z", "Asia/Tokyo"]);
 });
 
+test("moving an event through the assistant: its own zone if it has one, otherwise the customer's clock", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-05-03T18:00:00Z") });
+  const db = await newDb();
+  const u = await addUser(db);
+  const other = await addUser(db);
+  const ts = new Date().toISOString();
+  // an event imported without a zone, one made in the app with a zone, and someone else's
+  db.exec(`INSERT INTO calendar_events (id,user_id,title,starts_at,ends_at,created_at,updated_at) VALUES ('evt_old','${u.id}','Imported','2027-05-05T16:00:00.000Z','2027-05-05T17:00:00.000Z','${ts}','${ts}')`);
+  db.exec(`INSERT INTO calendar_events (id,user_id,title,starts_at,timezone,created_at,updated_at) VALUES ('evt_ny','${u.id}','New York call','2027-05-05T13:00:00.000Z','America/New_York','${ts}','${ts}')`);
+  db.exec(`INSERT INTO calendar_events (id,user_id,title,starts_at,created_at,updated_at) VALUES ('evt_theirs','${other.id}','Theirs','2027-05-05T16:00:00.000Z','${ts}','${ts}')`);
+  const move = async (id, starts_at) => {
+    scriptModel([toolCall("update_calendar_event", { id, starts_at }), { role: "assistant", content: "Moved." }]);
+    return say(db, u, "move it to 3pm on the 6th", "America/Los_Angeles");
+  };
+  const row = (id) => db.rows("SELECT starts_at, ends_at, timezone FROM calendar_events WHERE id = ?", id)[0];
+
+  await move("evt_old", "2027-05-06T15:00:00");
+  assert.deepEqual(Object.values(row("evt_old")), ["2027-05-06T22:00:00.000Z", "2027-05-06T23:00:00.000Z", null], "3 pm Los Angeles, an hour long as before, still without a zone");
+  await move("evt_ny", "2027-05-06T15:00:00");
+  assert.equal(row("evt_ny").starts_at, "2027-05-06T19:00:00.000Z", "an event with its own zone keeps reading times in it (3 pm New York)");
+  await move("evt_old", "2027-05-07T15:00:00+02:00");
+  assert.equal(row("evt_old").starts_at, "2027-05-07T13:00:00.000Z", "a time with an offset is exact");
+  const r = await move("evt_theirs", "2027-05-06T15:00:00");
+  assert.equal(r.status, 200);
+  assert.equal(row("evt_theirs").starts_at, "2027-05-05T16:00:00.000Z", "someone else's event is not touched");
+  await move("evt_old", "2027-02-30T15:00:00");
+  assert.equal(row("evt_old").starts_at, "2027-05-07T13:00:00.000Z", "an impossible date changes nothing");
+});
+
 test("when the app sends no zone, or a made-up one, an offset-less time is read as UTC, as before", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-05-03T18:00:00Z") });
   const db = await newDb();
