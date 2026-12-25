@@ -11,6 +11,7 @@
  */
 import { ensureSchema, getUserFromRequest, json, nowIso, randomToken, readJson, uid, writeAudit } from "../_lib/core.js";
 import { HttpError, createEvent, deleteEvent, listEvents, loadEvent, toIsoInstant, updateEvent } from "../_lib/events.js";
+import { isValidTimeZone } from "../_lib/recurrence.js";
 
 /*
  * TRUST MODEL (second review). The model's output is untrusted: event titles, locations and notes (including ones a
@@ -154,11 +155,19 @@ function pickFields(args, fields) {
   return out;
 }
 
-export async function runTool(name, args, { db, user }) {
+/**
+ * `timeZone` is the customer's own zone, sent by the app with each message. The model is told that zone and resolves "3 pm"
+ * against it, so a time it writes without an offset means the customer's clock, not UTC, and an event it creates without
+ * naming a zone gets the customer's (a repeat then stays at the same local time across clock changes).
+ */
+export async function runTool(name, args, { db, user, timeZone = null }) {
   args = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  const zone = isValidTimeZone(timeZone) ? timeZone : null;
   switch (name) {
     case "create_calendar_event": {
-      const { event, reminderId } = await createEvent(db, user, { ...pickFields(args, CREATE_FIELDS), visibility: "private", _via: "talk" });
+      const fields = pickFields(args, CREATE_FIELDS);
+      if (zone && !isValidTimeZone(fields.timezone)) fields.timezone = zone;
+      const { event, reminderId } = await createEvent(db, user, { ...fields, visibility: "private", _via: "talk" });
       return { data: { ...compactEvent(event), reminder_set: Boolean(reminderId) }, summary: `Created "${event.title}" on ${event.starts_at}.` };
     }
     case "list_calendar_events": {
@@ -191,7 +200,7 @@ export async function runTool(name, args, { db, user }) {
     case "create_reminder": {
       let dueIso = null;
       try {
-        dueIso = args.title && args.due_at ? toIsoInstant(args.due_at, "due_at") : null;
+        dueIso = args.title && args.due_at ? toIsoInstant(args.due_at, "due_at", { timeZone: zone }) : null;
       } catch {
         dueIso = null;
       }
@@ -313,7 +322,7 @@ export async function onRequestPost(context) {
           }
           let result;
           try {
-            result = await runTool(call.function?.name, args, { db, user });
+            result = await runTool(call.function?.name, args, { db, user, timeZone: tz });
           } catch (err) {
             result = { data: { error: err instanceof HttpError ? err.message : "Tool failed" }, summary: "Tool failed." };
           }
