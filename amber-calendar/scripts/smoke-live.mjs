@@ -13,6 +13,7 @@
  * Exit 0 only if every step passed.
  */
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const raw = process.argv[2];
 if (!raw || process.argv.length !== 3) {
@@ -36,6 +37,16 @@ if ((base.pathname !== "/" && base.pathname !== "") || base.search || base.hash 
   process.exit(2);
 }
 const origin = base.origin;
+// The invite is supplied on stdin from the authorized vault, never a URL, command-line argument, log or source file.
+if (process.stdin.isTTY) {
+  console.error("refusing: pipe the private invitation from the authorized vault on stdin");
+  process.exit(2);
+}
+const inviteCode = readFileSync(0, "utf8").trim();
+if (inviteCode.length < 32 || inviteCode.length > 128) {
+  console.error("refusing: a valid-length private invitation is required on stdin");
+  process.exit(2);
+}
 
 const results = [];
 let failed = false;
@@ -101,6 +112,9 @@ try {
 
   const a = jar();
   r = await call(a, "POST", "/api/auth/signup", { email, password, name: "Smoke Test" });
+  check("signup without invitation is denied (403)", r.res.status === 403 && !a.has("ac_session"), `status ${r.res.status}`);
+  if (r.res.status !== 403 || a.has("ac_session")) throw new Error("private registration is not enforced; stopping");
+  r = await call(a, "POST", "/api/auth/signup", { email, password, name: "Smoke Test", invite_code: inviteCode });
   check("signup", r.res.status === 200 || r.res.status === 201, `status ${r.res.status} ${JSON.stringify(r.data)}`);
   check("signup sets the ac_session cookie", a.has("ac_session"));
   r = await call(a, "GET", "/api/auth/me");
