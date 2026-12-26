@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addUser, call, makeTeam, newDb, req } from "./helpers.mjs";
+import { TEST_SIGNUP_INVITE, TEST_SIGNUP_ENV } from "./helpers.mjs";
 import * as calendar from "../functions/api/calendar.js";
 import * as signup from "../functions/api/auth/signup.js";
 import * as login from "../functions/api/auth/login.js";
@@ -18,7 +19,7 @@ const range = `from=${encodeURIComponent(iso(Date.now() - day))}&to=${encodeURIC
 
 test("auth: signup sets an ac_session cookie, me works, an AmberOne ao_session cookie does not", async () => {
   const db = await newDb();
-  const s = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "A@Example.com", password: "longenough1", name: "Ann" } }));
+  const s = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "A@Example.com", password: "longenough1", name: "Ann", invite_code: TEST_SIGNUP_INVITE } }), TEST_SIGNUP_ENV);
   assert.equal(s.status, 201);
   const setCookie = s.headers.get("Set-Cookie");
   assert.match(setCookie, /^ac_session=/);
