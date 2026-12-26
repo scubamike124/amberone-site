@@ -11,6 +11,7 @@
  * and it needs the cron secret, which for a deployed site lives only in the vault. Start the site with
  *   npx wrangler pages dev public --d1=DB=amber-calendar --local --port 8789 --binding TOKEN_ENCRYPTION_KEY=any-local-value-16+ \
  *     --binding CRON_SECRET_HASH=<sha256 hex of the cron secret> --binding GOOGLE_CALENDAR_CLIENT_ID=local.apps.test --binding GOOGLE_CALENDAR_CLIENT_SECRET=local
+ * Bind PRIVATE_SIGNUP_CODE_HASH to SHA-256 of "local-test-journey-invitation-not-a-real-secret" (synthetic only).
  * It sends no email and calls no outside service. Every account it creates is deleted at the end. Exit 0 only if every step passed.
  */
 import { randomBytes } from "node:crypto";
@@ -25,6 +26,7 @@ if (!base || !cronSecret || process.argv.length !== 4 || base.protocol !== "http
   process.exit(2);
 }
 const origin = base.origin;
+const localInvite = "local-test-journey-invitation-not-a-real-secret";
 
 let passed = 0;
 let failed = 0;
@@ -76,10 +78,10 @@ console.log(`Veltplan local journey against ${origin}`);
 try {
   /* ---- accounts ---- */
   for (const p of [ann, ben, cat]) {
-    const r = await call(p.jar, "POST", "/api/auth/signup", { email: p.email, password: p.password, name: p.email.split("-")[1] });
+    const r = await call(p.jar, "POST", "/api/auth/signup", { email: p.email, password: p.password, name: p.email.split("-")[1], invite_code: localInvite });
     check(`sign-up ${p.email.split("-")[1]}`, r.status === 201 && /HttpOnly/i.test(r.res.headers.get("set-cookie") || "") && /SameSite=Lax/i.test(r.res.headers.get("set-cookie") || ""), r.status);
   }
-  let r = await call(null, "POST", "/api/auth/signup", { email: ann.email, password: "another-password-1" });
+  let r = await call(null, "POST", "/api/auth/signup", { email: ann.email, password: "another-password-1", invite_code: localInvite });
   check("a second sign-up with the same address is refused (409)", r.status === 409, r.status);
   const annLaptop = jar();
   r = await call(annLaptop, "POST", "/api/auth/login", { email: ann.email.toUpperCase(), password: ann.password });
