@@ -17,6 +17,7 @@ Secrets (names only; values never appear in this repository):
 | Name | Required | Used for |
 | --- | --- | --- |
 | `TOKEN_ENCRYPTION_KEY` | **yes** | AES-GCM key material for Google tokens (min 16 chars). Generated at deploy. Losing it makes stored Google links unreadable (customers reconnect) |
+| `PRIVATE_SIGNUP_CODE_HASH` | **yes for private registration** | SHA-256 hex of a high-entropy invite held in Amber Vault. Missing/invalid hash closes signup; never include the raw invite in a URL, repository, or log. |
 | `CRON_SECRET_HASH` | **yes** | SHA-256 hex of the cron secret; `/api/cron/reminders` refuses every call without it |
 | `OPENAI_API_KEY` | optional | Veltplan Assistant ("Ask Veltplan"). Absent: that feature says it is off |
 | `RESEND_API_KEY`, `EMAIL_FROM` | optional | Password-reset and reminder email. Absent: no email is sent |
@@ -84,7 +85,7 @@ first request after each cold start, so an older database picks up new indexes a
 > `UPDATE audit_logs SET meta_json = NULL WHERE action = 'team.invite' AND meta_json LIKE '%"email"%';` (review the count with a
 > `SELECT COUNT(*)` first). Rows written by this build contain only the role.
 
-## 5. Set the two generated secrets (encrypted Pages secrets) and the Worker secret
+## 5. Set the generated secrets (encrypted Pages secrets) and the Worker secret
 
 ```
 openssl rand -base64 32 | tr -d '\n' > /dev/shm/tek      # store in Amber Vault as TOKEN_ENCRYPTION_KEY BEFORE continuing
@@ -93,6 +94,8 @@ npx wrangler pages secret put TOKEN_ENCRYPTION_KEY --project-name amber-calendar
 sha256sum /dev/shm/cron | cut -d' ' -f1 | tr -d '\n' | npx wrangler pages secret put CRON_SECRET_HASH --project-name amber-calendar
 shred -u /dev/shm/tek /dev/shm/cron
 ```
+
+Before any private test deploy, generate a distinct random 32-byte (64 hex-character) invite in the existing authorized Vault, store it only there, and install its SHA-256 hex as the encrypted Pages secret `PRIVATE_SIGNUP_CODE_HASH`. Deliver the invite privately to the authorized tester or provision the owner via the authorized automation. Revoke/rotate the invite after enrollment; removing the hash closes registration without invalidating existing sessions. Never put the raw value in CLI arguments, logs, URLs, or Git. Do not enable a public release. An app invitation protects account creation; if the landing page itself must be inaccessible, require an independently verified existing private access policy before deploying.
 
 The Worker secret in step 7 reads the same `/dev/shm/cron` file, so do step 7 before the `shred`, or re-read the value from the vault. The optional secrets (table above) are put the same way, value from the vault on stdin. `CRON_SECRET_HASH` is the SHA-256 of
 `CRON_SECRET` exactly as `api/cron/reminders.js` compares them.
@@ -116,7 +119,7 @@ npx wrangler secret put CRON_SECRET --name amber-calendar-cron < /dev/shm/cron  
 
 `crons = ["* * * * *"]` is in `cron-worker/wrangler.toml` (1,440 invocations a day, inside Workers Free). (`wrangler deploy --dry-run --var`
 was run offline and accepted the syntax.) Check: `curl https://amber-calendar-cron.<workers-subdomain>.workers.dev` returns
-`{"ok":true,"service":"amber-calendar-reminders-cron",...}`; within a minute `/api/health` shows `"reminderCron": true`.
+`{"ok":true,"service":"amber-calendar-reminders-cron",...}`; `/api/health` reports whether the cron secret is configured, not whether a trigger ran. Verify the actual scheduled invocation and successful callback in the existing Cloudflare logs; a failed HTTP callback now fails the scheduled invocation.
 
 ## 8. Domain and DNS (only once a domain is chosen)
 
@@ -142,16 +145,17 @@ The interim path needing no new Google review is the Composio managed app (`COMP
 
 ```
 curl -sS https://<site-host>/api/health        # {"ok":true,"db":true,"tokenEncryption":true,"reminderCron":true,...}
-node scripts/smoke-live.mjs https://<site-host>
+# Pipe the invite from the authorized vault via stdin, not as a command-line argument.
+node scripts/smoke-live.mjs https://<site-host> < /path/to/secure-temporary-invite
 ```
 
-The smoke test (exit 0 only if all 22 checks pass) refuses to run unless the URL is given on the command line. It signs up
+The smoke test (exit 0 only if all 23 checks pass) refuses to run unless the URL is given on the command line. It signs up
 `smoke-<random>@amber-calendar-smoke.invalid`, logs in with a second session, creates / lists / deletes an event, logs out and
 proves the session is rejected afterwards; it sends no email. It deletes its throwaway account through the real account-deletion endpoint . If a run dies before that step, remove leftovers with
 `npx wrangler d1 execute amber-calendar --remote --command "DELETE FROM users WHERE email LIKE 'smoke-%@amber-calendar-smoke.invalid'"`
 (sessions, events and reminders cascade). Local rehearsal: `npx wrangler d1 execute amber-calendar --local --file=./schema.sql`, then
 `npx wrangler pages dev public --d1=DB=amber-calendar --local --port 8789 --binding TOKEN_ENCRYPTION_KEY=any-local-value-16+ --binding CRON_SECRET_HASH=<64 hex>`,
-then `node scripts/smoke-live.mjs http://localhost:8789`.
+also bind `PRIVATE_SIGNUP_CODE_HASH` to a SHA-256 of a distinct synthetic local invite, and pipe that invite on stdin to `node scripts/smoke-live.mjs http://localhost:8789`.
 
 ## 11. Rollback
 
