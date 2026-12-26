@@ -3,6 +3,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { addUser, call, makeTeam, newDb, req } from "./helpers.mjs";
+import { TEST_SIGNUP_INVITE, TEST_SIGNUP_ENV } from "./helpers.mjs";
 import { uid } from "../functions/_lib/core.js";
 import * as signup from "../functions/api/auth/signup.js";
 import * as login from "../functions/api/auth/login.js";
@@ -38,7 +39,7 @@ const cookieOf = (res) => res.headers.get("Set-Cookie").split(";")[0];
 
 test("sign-up, sign-in on a second device, sign-out: only the signed-out session ends", async () => {
   const db = await newDb();
-  const up = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "Ann@Example.com", password: "correct horse 1", name: "Ann" } }));
+  const up = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "Ann@Example.com", password: "correct horse 1", name: "Ann", invite_code: TEST_SIGNUP_INVITE } }), TEST_SIGNUP_ENV);
   assert.equal(up.status, 201);
   const flags = up.headers.get("Set-Cookie");
   for (const flag of ["HttpOnly", "SameSite=Lax", "Secure", "Path=/", "Max-Age=2592000"]) assert.ok(flags.includes(flag), `cookie has ${flag}`);
@@ -100,7 +101,7 @@ test("a session ends 30 days after sign-in, on every endpoint", async (t) => {
 test("password reset: the mailed link works once, ends every session and replaces the password", async () => {
   const db = await newDb();
   const env = { ALLOW_RESET_URL_FALLBACK: "true" }; // no mail provider in the test: the link comes back in the reply instead
-  const up = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "ann@example.com", password: "old password 1" } }));
+  const up = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "ann@example.com", password: "old password 1", invite_code: TEST_SIGNUP_INVITE } }), TEST_SIGNUP_ENV);
   const phone = cookieOf(up);
   const laptop = cookieOf(await call(login.onRequestPost, db, req("/api/auth/login", { method: "POST", body: { email: "ann@example.com", password: "old password 1" } })));
 
