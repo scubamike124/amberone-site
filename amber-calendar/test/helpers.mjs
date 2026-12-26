@@ -1,4 +1,5 @@
 // Test harness: a D1-compatible shim over node:sqlite so the real Pages Functions run against real SQL.
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ensureSchema, hashPassword, randomSaltHex, sessionCookie, createSession, uid } from "../functions/_lib/core.js";
 
@@ -102,3 +103,7 @@ export function makeTeam(db, ownerId, memberIds = []) {
   );
   return teamId;
 }
+
+// Explicit synthetic private-testing configuration for signup-specific regression tests.
+export const TEST_SIGNUP_INVITE = "local-test-invitation-not-a-real-secret-1234567890";
+export const TEST_SIGNUP_ENV = { PRIVATE_SIGNUP_CODE_HASH: createHash("sha256").update(TEST_SIGNUP_INVITE).digest("hex") };
