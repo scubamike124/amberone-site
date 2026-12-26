@@ -21,6 +21,8 @@ import {
   ensureSchema,
 
   targetIterations,
+  sha256Hex,
+  timingSafeEqual,
 
 } from "../../_lib/core.js";
 import { RATE_LIMITED_MESSAGE, allowAuthAttempt, recordKnownAddress, retryAfterSeconds } from "../../_lib/rate-limit.js";
@@ -60,6 +62,16 @@ export async function onRequestPost(context) {
 
 
 
+
+    // Private testing only. Missing/malformed configuration closes enrolment.
+    // Check after rate limiting, before looking up existing accounts or hashing passwords.
+    const expectedInviteHash = String(context.env.PRIVATE_SIGNUP_CODE_HASH || "");
+    const invite = body.invite_code;
+    if (!/^[a-f0-9]{64}$/.test(expectedInviteHash) ||
+        typeof invite !== "string" || invite.length < 32 || invite.length > 128 ||
+        !timingSafeEqual(await sha256Hex(invite), expectedInviteHash)) {
+      return json({ error: "An active private invitation is required." }, 403);
+    }
 
     if (!email || !email.includes("@")) return json({ error: "Valid email required" }, 400);
 
