@@ -162,7 +162,8 @@ export async function runPreflight({ deploy = false, build = true } = {}) {
           continue;
         }
         explained++;
-        for (const d of plan.filter((x) => /^SCAN /.test(x))) {
+        // SQLite's constant-row probe touches no table; it is not a full table scan.
+        for (const d of plan.filter((x) => /^SCAN /.test(x) && x !== "SCAN CONSTANT ROW")) {
           const table = (d.match(/^SCAN (?:TABLE )?(\w+)/) || [])[1];
           const allowed = BOUNDED_CRON_ONLY.has(table);
           if (!allowed) scans.push(`${where}: ${d} :: ${sql.replace(/\s+/g, " ").slice(0, 90)}`);
