@@ -3,8 +3,10 @@
 export default {
   async scheduled(_event, env) {
     const secret = env.CRON_SECRET;
-    if (!secret) return;
-    await fetch(env.CALENDAR_CRON_URL, { method: "POST", headers: { "X-Cron-Secret": secret } });
+    if (!secret || !env.CALENDAR_CRON_URL) throw new Error("Calendar cron not configured");
+    const response = await fetch(env.CALENDAR_CRON_URL, { method: "POST", headers: { "X-Cron-Secret": secret } });
+    // A failed callback must fail the scheduled invocation, not appear successful.
+    if (!response.ok) throw new Error(`Calendar cron callback failed: HTTP ${response.status}`);
   },
   async fetch() {
     return Response.json({ ok: true, service: "amber-calendar-reminders-cron", cadence: "* * * * *" });
