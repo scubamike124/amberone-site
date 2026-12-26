@@ -4,6 +4,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { addUser, call, makeTeam, newDb, req } from "./helpers.mjs";
+import { TEST_SIGNUP_INVITE, TEST_SIGNUP_ENV } from "./helpers.mjs";
 import { sealToken } from "../functions/_lib/secretbox.js";
 import { sha256Hex, uid } from "../functions/_lib/core.js";
 import * as account from "../functions/api/account.js";
@@ -181,7 +182,7 @@ test("account: deletes every row the customer created, revokes Google, leaves ot
   // 6. the session is dead and the address is free to sign up again with an empty account
   assert.equal((await call(me.onRequestGet, db, req("/api/auth/me", { cookie: a.cookie }))).status, 401);
   assert.equal((await call(login.onRequestPost, db, req("/api/auth/login", { method: "POST", body: { email: "ann@example.test", password: "password-123" } }))).status, 401);
-  const again = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "ann@example.test", password: "longenough1", name: "Ann" } }));
+  const again = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "ann@example.test", password: "longenough1", name: "Ann", invite_code: TEST_SIGNUP_INVITE } }), TEST_SIGNUP_ENV);
   assert.equal(again.status, 201);
 });
 
