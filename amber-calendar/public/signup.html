@@ -26,6 +26,7 @@
   <main class="wrap-narrow">
     <div class="panel">
       <h1>Create your calendar</h1>
+      <p class="lede">Private testing by invitation only.</p>
       <p class="lede">A personal and family calendar with Veltplan Assistant to help you schedule. Your Veltplan account is separate from any AmberOne account.</p>
       <div id="banner" class="banner"></div>
       <form id="signup-form">
@@ -35,6 +36,8 @@
         <input class="field" id="email" type="email" required autocomplete="email" />
         <label class="label" for="password">Password (8+ characters)</label>
         <input class="field" id="password" type="password" minlength="8" required autocomplete="new-password" />
+        <label class="label" for="invite-code">Private invitation code</label>
+        <input class="field" id="invite-code" type="password" autocomplete="off" minlength="32" maxlength="128" required />
         <button class="btn btn-primary btn-block" type="submit">Create account</button>
       </form>
       <p class="lede" style="font-size:0.82rem;margin:0.75rem 0 0;text-align:center">By creating an account you agree to the <a href="/terms">Terms</a> and the <a href="/privacy">Privacy Policy</a>.</p>
@@ -48,7 +51,7 @@
       e.preventDefault();
       const { res, data } = await AmberCalendar.api("/api/auth/signup", {
         method: "POST",
-        body: JSON.stringify({ name: document.getElementById("name").value, email: document.getElementById("email").value, password: document.getElementById("password").value }),
+        body: JSON.stringify({ name: document.getElementById("name").value, email: document.getElementById("email").value, password: document.getElementById("password").value, invite_code: document.getElementById("invite-code").value }),
       });
       if (!res.ok) return AmberCalendar.showBanner(document.getElementById("banner"), data.error || "Could not create account", "err");
       location.href = "/app";
