@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { addUser, call, makeTeam, newDb, req } from "./helpers.mjs";
+import { TEST_SIGNUP_INVITE, TEST_SIGNUP_ENV } from "./helpers.mjs";
 import * as talk from "../functions/api/talk.js";
 import * as calendar from "../functions/api/calendar.js";
 import * as reminders from "../functions/api/reminders.js";
@@ -420,11 +421,11 @@ test("defect 8: login is rate limited per (email, address) and per address, gene
 test("defect 8: signup is rate limited per email and per IP", async () => {
   const db = await newDb();
   const statuses = [];
-  for (let i = 0; i < 12; i++) statuses.push((await attempt(db, signup.onRequestPost, "203.0.113.9", { email: "same@example.test", password: "short" }, "/api/auth/signup")).status);
+  for (let i = 0; i < 12; i++) statuses.push((await attempt(db, signup.onRequestPost, "203.0.113.9", { email: "same@example.test", password: "short", invite_code: TEST_SIGNUP_INVITE }, "/api/auth/signup", TEST_SIGNUP_ENV)).status);
   assert.deepEqual(statuses.slice(0, 10).every((s) => s === 400), true);
   assert.deepEqual(statuses.slice(10), [429, 429]);
   let last;
-  for (let i = 0; i < 40; i++) last = await attempt(db, signup.onRequestPost, "203.0.113.10", { email: `n${i}@example.test`, password: "long-enough-password" }, "/api/auth/signup");
+  for (let i = 0; i < 40; i++) last = await attempt(db, signup.onRequestPost, "203.0.113.10", { email: `n${i}@example.test`, password: "long-enough-password", invite_code: TEST_SIGNUP_INVITE }, "/api/auth/signup", TEST_SIGNUP_ENV);
   assert.equal(last.status, 429);
   assert.ok(count(db, "SELECT COUNT(*) n FROM users") < 40, "the flood did not create 40 accounts");
 });
