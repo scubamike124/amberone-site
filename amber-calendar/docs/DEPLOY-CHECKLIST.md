@@ -33,10 +33,10 @@ Never paste a secret value into chat, an issue or this repository; names only.
 `OPENAI_API_KEY` was **rejected** on the credential board (#2164), so "Ask Veltplan" answers that it is off. To switch it on the owner supplies a valid key (through Amber, never in chat) and sets the secret; nothing else changes. Turning it on sends assistant text and the calendar details it reads to OpenAI, which the privacy page already says.
 
 ## F. Legal and store pages (blocks deploy)  [`STORE-LISTING.md`]
-Fill the blanks marked **OWNER TO FILL** in `public/privacy.html`, `public/terms.html`, `public/support.html`: legal entity, contact email, jurisdiction, effective date, backup retention, regional rights, warranty/liability, termination, minimum age (and fees if ever). `npm run preflight -- --deploy` fails until none remain. Outside-customer onboarding stays disabled until the owner lifts the legal clearance.
+Fill the blanks marked **OWNER TO FILL** in `public/privacy.html`, `public/terms.html`, `public/support.html`: legal entity, contact email, jurisdiction, effective date, backup retention, regional rights, warranty/liability, termination, minimum age (and fees if ever). `npm run preflight -- --deploy` fails until none remain. Outside-customer onboarding stays disabled until the owner lifts the legal clearance. Private enrollment also requires PRIVATE_SIGNUP_CODE_HASH and a separately held invite from Amber Vault; revoke the invitation after enrollment.
 
 ## G. Verify the live site
-`curl https://<host>/api/health`, then `node scripts/smoke-live.mjs https://<host>` (22 checks; the throwaway account is deleted through the real deletion endpoint, so no row is left behind). Open `/privacy`, `/terms`, `/support` and the Account tab.
+`curl https://<host>/api/health`, then `node scripts/smoke-live.mjs https://<host>` with the authorized private invite piped on stdin (23 checks; the throwaway account is deleted through the real deletion endpoint, so no row is left behind). Open `/privacy`, `/terms`, `/support` and the Account tab.
 
 ## H. Then the iPhone app (not before B6 passes)
 Shell generated with the Amber One generator using `/tmp/claude-0/work/veltplan/SHELL-PARAMS.md`; White Glove registry entry (diff in `/tmp/claude-0/work/veltplan/REGISTRY-DIFF.md`); Apple App Store Connect record (owner, signed in); demo account for App Review created on the live site by the owner.
