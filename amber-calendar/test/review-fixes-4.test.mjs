@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addUser, call, newDb, req } from "./helpers.mjs";
+import { TEST_SIGNUP_INVITE, TEST_SIGNUP_ENV } from "./helpers.mjs";
 import * as calendar from "../functions/api/calendar.js";
 import * as login from "../functions/api/auth/login.js";
 import * as signup from "../functions/api/auth/signup.js";
@@ -163,7 +164,7 @@ test("defect 3: known addresses are stored hashed and bounded to the 10 most rec
   assert.equal(rows.length, 10);
   assert.ok(rows.every((r) => /^[0-9a-f]{64}$/.test(r.addr_hash)), "hashed keys, no raw addresses");
   assert.ok(!JSON.stringify(rows).includes("192.0.2."));
-  const res = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "new@example.test", password: "long-enough-password", name: "N" }, headers: ipH("198.51.100.77") }));
+  const res = await call(signup.onRequestPost, db, req("/api/auth/signup", { method: "POST", body: { email: "new@example.test", password: "long-enough-password", name: "N", invite_code: TEST_SIGNUP_INVITE }, headers: ipH("198.51.100.77") }), TEST_SIGNUP_ENV);
   assert.equal(res.status, 201);
   assert.equal(count(db, "SELECT COUNT(*) n FROM login_known_addresses WHERE user_id = ?", res.body.user.id), 1);
 });
