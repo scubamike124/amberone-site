@@ -26,7 +26,7 @@ const rel = (...p) => path.join(ROOT, ...p);
 const read = (...p) => readFileSync(rel(...p), "utf8");
 
 /** Secret and variable NAMES the code reads, and where they are documented (never values). */
-export const REQUIRED_SECRETS = ["TOKEN_ENCRYPTION_KEY", "CRON_SECRET_HASH"];
+export const REQUIRED_SECRETS = ["TOKEN_ENCRYPTION_KEY", "CRON_SECRET_HASH", "PRIVATE_SIGNUP_CODE_HASH"];
 export const OPTIONAL_SECRETS = [
   "OPENAI_API_KEY", "RESEND_API_KEY", "EMAIL_FROM",
   "GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET",
